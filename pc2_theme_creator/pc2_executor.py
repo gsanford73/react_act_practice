@@ -281,10 +281,6 @@ class PC2Executor:
             return f"Stopped after {MAX_TURNS} turns without finishing. Last note: {final or 'none'}"
         except Stopped:
             return "Stopped by you."
-        except TypeError as e:
-            if "authentication" in str(e):
-                return "No Anthropic API key found. Paste one in Settings > Anthropic API key."
-            raise
         except anthropic.AuthenticationError:
             return "Your Anthropic API key was rejected. Check it in Settings."
         except anthropic.PermissionDeniedError:
@@ -297,3 +293,7 @@ class PC2Executor:
             return "Couldn't reach Anthropic. Check your internet connection."
         except anthropic.APIStatusError as e:
             return f"Anthropic API error ({e.status_code}): {e.message}"
+        except Exception as e:
+            if "authentication method" in str(e):
+                return "No Anthropic API key found. Paste one in Settings > Anthropic API key, tick Remember, Save."
+            raise

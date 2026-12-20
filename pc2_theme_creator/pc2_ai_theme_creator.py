@@ -617,10 +617,11 @@ class App:
             messagebox.showinfo(APP_NAME, "Type what you want in 'What do you want here?' first, "
                                           "e.g. 'Remove the lights'.")
             return
-        if not (self.anthropic_key or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-                or os.path.isdir(os.path.join(os.path.expanduser("~"), ".config", "anthropic"))):
-            messagebox.showwarning(APP_NAME, "Execute needs an Anthropic API key.\n\n"
-                                   "1. Go to console.anthropic.com > API Keys > Create Key\n"
+        self.anthropic_key = (self.anthropic_key or "").strip()
+        if not self.anthropic_key:
+            messagebox.showwarning(APP_NAME, "Execute needs an Anthropic API key in Settings.\n"
+                                   "Buying credits alone is not enough - the app needs the key itself.\n\n"
+                                   "1. Go to console.anthropic.com > API Keys > Create Key, copy it\n"
                                    "2. Paste it in Settings > Anthropic API key, tick Remember, Save\n\n"
                                    "(This is separate from your Claude app subscription.)")
             self.open_settings()
