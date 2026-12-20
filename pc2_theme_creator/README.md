@@ -1,26 +1,25 @@
 # PC2 AI Theme Creator
 
-A desktop app for designing Planet Coaster 2 changes with Google Gemini. Gemini is only used to
-create images.
+A desktop app for changing your Planet Coaster 2 park.
 
-**1. Area to Update or Create**
+**1. Area to Update or Create** (changes in the game; no Gemini)
 - Take a screenshot of the spot in your park and click this box to put it there.
-  Leave it empty to start from scratch.
-- Type what you want in **What do you want here?**
-- The button under it says **Gemini** while that box is empty (it shows the steps) and
-  **Send to Gemini** once you've typed something.
+- Type what you want in **What do you want here?**, e.g. "Remove the lights".
+- Press **▶ Execute in PC2**. The app minimizes and Claude (computer use, model `claude-opus-5-5`)
+  takes screenshots and uses your mouse and keyboard to make the change in the game, then
+  shows you what it did. Every step is logged in `Documents/PC2 AI Theme Creator/logs/`.
+- **To STOP**: move the mouse hard into the **top-left corner** of the screen.
+- Have PC2 open and visible first, and don't touch the mouse while it works.
+  Each run uses your Anthropic API account, so it costs a little money.
 
-**2. Gemini**
-- Gemini's image appears here.
-- **Direct change**: type an edit like "remove the lights that are in the visual" and press
-  **Apply change**. Repeat until it's right.
-- **✔ Approve**: saves the approved image, your area screenshot and your request to
+**2. Gemini** (optional; only runs when you use it)
+- Type what Gemini should create in **What should Gemini create?** The button next to it says
+  **Gemini** while that box is empty (it shows the steps) and **Send to Gemini** once you type.
+  If box 1 has a screenshot, Gemini draws that same area with your change.
+- **Direct change**: an edit like "remove the lights that are in the visual", then **Apply change**.
+- **✔ Approve**: saves the image, your screenshot and your Gemini request to
   `Documents/PC2 AI Theme Creator/<date time>/`.
-- **Questions from Gemini**: anything Gemini asks or says back about the image. Answer it with a
-  Direct change.
-
-Building the approved image in Planet Coaster 2 is not done by the app yet: the game has no
-scripting or modding API, so other programs can't place pieces in it.
+- **Questions from Gemini**: anything Gemini asks or says back. Answer it with a Direct change.
 
 ## Setup (Windows)
 
@@ -29,6 +28,8 @@ scripting or modding API, so other programs can't place pieces in it.
 3. Get a Gemini API key from Google AI Studio.
 4. `py pc2_ai_theme_creator.py`
 5. Open **Settings**, paste your key, press **Fetch models**, then pick an image model.
+6. For **Execute in PC2**, sign in to Anthropic once: `ant auth login` (Claude Console account),
+   or set the `ANTHROPIC_API_KEY` environment variable, or paste a key in Settings.
 
 The key can also come from the `GEMINI_API_KEY` environment variable. "Remember key" saves it in
 plain text in `~/.pc2_ai_theme_creator.json`.
@@ -57,7 +58,7 @@ switch the game to borderless or windowed mode.
 
 ## File menu
 
-- **Open project / Save project**: a `.pc2theme` file with your request and both images.
-- **Export images**: the image, the area screenshot and your request, saved to a folder you choose.
+- **Open project / Save project**: a `.pc2theme` file with both requests and both images.
+- **Export images**: the Gemini image, the area screenshot and your Gemini request, saved to a folder you choose.
 
 Image quality depends on Gemini.
