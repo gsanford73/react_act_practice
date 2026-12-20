@@ -1,7 +1,8 @@
 """PC2 AI Theme Creator
 
-Box 1: screenshot the park area and say what you want.
-Box 2: Gemini creates the image, you make direct changes, then approve it.
+Box 1: screenshot the park area and say what you want; copy it to the Claude
+desktop app, which makes the change in Planet Coaster 2.
+Box 2 (optional): Gemini creates an image, you make direct changes, then approve it.
 
 Run:  python pc2_ai_theme_creator.py
 Needs: Python 3.9+ with tkinter, and Pillow  (pip install -r requirements.txt)
@@ -82,23 +83,25 @@ If something important is unclear, still make your best image, then ask at most
 two short questions in text so the player can answer them in the next change."""
 
 
-STEPS_TEXT = """1. Take a screenshot of the spot in your park (📷 Take screenshot),
-   then click the 'Area to Update or Create' box to put it there.
-   Leave it empty to start from scratch.
+STEPS_TEXT = """Gemini only runs from this Gemini box. It only creates images.
 
-2. Type what you want in 'What do you want here?'.
+1. Type what Gemini should create in 'What should Gemini create?'.
    This button then becomes 'Send to Gemini'.
+   If the 'Area to Update or Create' box has a screenshot, Gemini
+   draws that same area with your change.
 
-3. Send to Gemini. Gemini creates the image.
+2. Send to Gemini. Gemini creates the image.
 
-4. Want something different? Type it in 'Direct change' and press
+3. Want something different? Type it in 'Direct change' and press
    'Apply change'. Repeat until it's right. Any questions Gemini has
    show up in 'Questions from Gemini'.
 
-5. Approve. The approved image and your screenshot are saved.
+4. Approve. The approved image and your screenshot are saved."""
 
-6. Build it in Planet Coaster 2: not done by the app yet. The game has
-   no way for other programs to place pieces."""
+CLAUDE_REQUEST = """In Planet Coaster 2, which is open on my screen: {request}
+
+Only change the area I mean. If you're not sure which pieces I mean, ask me
+before deleting or moving anything."""
 
 
 # ---- config ----------------------------------------------------------------
@@ -351,7 +354,7 @@ class App:
         self.root.option_add("*TCombobox*Listbox.selectBackground", SKY_BLUE)
 
     def _text(self, parent, height):
-        return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=FIELD_TEXT, insertbackground=FIELD_TEXT,
+        return tk.Text(parent, height=height, width=20, wrap="word", bg=FIELD, fg=FIELD_TEXT, insertbackground=FIELD_TEXT,
                        relief="flat", padx=8, pady=6, font=("Segoe UI", 10))
 
     def _panel(self, parent):
@@ -413,10 +416,11 @@ class App:
         ttk.Label(bottom, text="What do you want here?", style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
         self.desc = self._text(bottom, 4)
         self.desc.pack(fill="x")
-        # one button: "Gemini" (shows the steps) while the box is empty, "Send to Gemini" once you type
-        self.send_btn = ttk.Button(bottom, text="Gemini", command=self.show_steps)
-        self.send_btn.pack(fill="x", pady=(8, 0))
-        self.desc.bind("<<Modified>>", self._desc_changed)
+        self.claude_btn = ttk.Button(bottom, text="Copy for Claude desktop", style="Accent.TButton",
+                                     command=self.copy_for_claude)
+        self.claude_btn.pack(fill="x", pady=(8, 0))
+        ttk.Label(bottom, text="Paste it into the Claude desktop app: Claude makes the change in PC2.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
         self.area_canvas = tk.Canvas(inner, bg=PANEL_DARK, highlightthickness=0, width=200, height=120)
         self.area_canvas.pack(fill="both", expand=True, pady=(6, 0))
         self.area_canvas.bind("<Configure>", lambda e: self._draw_area())
@@ -429,6 +433,15 @@ class App:
         rin = tk.Frame(self.right, bg=PANEL)
         rin.pack(fill="both", expand=True, padx=12, pady=10)
         ttk.Label(rin, text="Gemini", style="H.TLabel").pack(anchor="w")
+        ttk.Label(rin, text="What should Gemini create?", style="Panel.TLabel").pack(anchor="w", pady=(4, 2))
+        grow = tk.Frame(rin, bg=PANEL)
+        grow.pack(fill="x")
+        self.gemini_prompt = self._text(grow, 2)
+        self.gemini_prompt.pack(side="left", fill="x", expand=True)
+        # one button: "Gemini" (shows the steps) while the box is empty, "Send to Gemini" once you type
+        self.send_btn = ttk.Button(grow, text="Gemini", width=15, command=self.show_steps)
+        self.send_btn.pack(side="left", fill="y", padx=(8, 0))
+        self.gemini_prompt.bind("<<Modified>>", self._prompt_changed)
         rbottom = tk.Frame(rin, bg=PANEL)
         rbottom.pack(side="bottom", fill="x")
         ttk.Label(rbottom, text="Direct change (e.g. remove the lights that are in the visual)",
@@ -446,7 +459,7 @@ class App:
         self.export_btn = ttk.Button(row2, text="Export", command=self.export)
         self.export_btn.pack(side="left", padx=(8, 0))
         ttk.Label(rbottom, text="Questions from Gemini", style="H.TLabel").pack(anchor="w", pady=(10, 2))
-        self.questions = scrolledtext.ScrolledText(rbottom, wrap="word", height=3, width=40, bg=FIELD,
+        self.questions = scrolledtext.ScrolledText(rbottom, wrap="word", height=2, width=40, bg=FIELD,
                                                    fg=FIELD_TEXT, relief="flat", padx=8, pady=6,
                                                    font=("Segoe UI", 10), state="disabled")
         self.questions.pack(fill="x")
@@ -536,9 +549,9 @@ class App:
 
     # -- Gemini actions -----------------------------------------------------
     def send(self):
-        desc = self.desc.get("1.0", "end").strip()
+        desc = self.gemini_prompt.get("1.0", "end").strip()
         if not desc:
-            messagebox.showinfo(APP_NAME, "Say what you want in 'What do you want here?' first.")
+            self.show_steps()
             return
         if not self._ready():
             return
@@ -578,15 +591,25 @@ class App:
         self.questions.insert("1.0", (text or "").strip() or "No questions.")
         self.questions.config(state="disabled")
 
-    def _desc_changed(self, _event=None):
-        self.desc.edit_modified(False)  # re-arm so the next change fires again
+    def _prompt_changed(self, _event=None):
+        self.gemini_prompt.edit_modified(False)  # re-arm so the next change fires again
         self._update_send_button()
 
     def _update_send_button(self):
-        if self.desc.get("1.0", "end").strip():
+        if self.gemini_prompt.get("1.0", "end").strip():
             self.send_btn.config(text="Send to Gemini", style="Accent.TButton", command=self.send)
         else:
             self.send_btn.config(text="Gemini", style="TButton", command=self.show_steps)
+
+    def copy_for_claude(self):
+        request = self.desc.get("1.0", "end").strip()
+        if not request:
+            messagebox.showinfo(APP_NAME, "Type what you want in 'What do you want here?' first.")
+            return
+        text = CLAUDE_REQUEST.format(request=request)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.refresh_status("Copied. Paste it into the Claude desktop app with Ctrl+V.")
 
     def show_steps(self):
         messagebox.showinfo(APP_NAME + " - steps", STEPS_TEXT)
@@ -605,8 +628,8 @@ class App:
             return
         self.refresh_status(f"Approved. Saved to {folder}")
         messagebox.showinfo(APP_NAME, "Approved.\n\nThe approved image and your area screenshot are saved in:\n"
-                            f"{folder}\n\nBuilding it in Planet Coaster 2 from this app is not done yet: "
-                            "the game has no way for other programs to place pieces.")
+                            f"{folder}\n\nTo build it in Planet Coaster 2, say what you want in 'What do you want "
+                            "here?' and use 'Copy for Claude desktop'.")
 
     # -- drawing ------------------------------------------------------------
     def _fit(self, canvas, data, key):
@@ -740,8 +763,8 @@ class App:
         if self.area:
             with open(os.path.join(folder, f"area_before.{self._ext(self.area['mime'])}"), "wb") as f:
                 f.write(self.area["image"])
-        with open(os.path.join(folder, "request.txt"), "w", encoding="utf-8") as f:
-            f.write(self.desc.get("1.0", "end").strip() + "\n")
+        with open(os.path.join(folder, "gemini_request.txt"), "w", encoding="utf-8") as f:
+            f.write(self.gemini_prompt.get("1.0", "end").strip() + "\n")
 
     def export(self):
         if self.visual is None:
@@ -765,6 +788,7 @@ class App:
         if not path:
             return
         data = {"request": self.desc.get("1.0", "end").strip(), "approved": self.approved,
+                "gemini_request": self.gemini_prompt.get("1.0", "end").strip(),
                 "area": self._pack_img(self.area), "visual": self._pack_img(self.visual)}
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
@@ -786,6 +810,8 @@ class App:
         self.approved = bool(data.get("approved")) and visual is not None
         self.desc.delete("1.0", "end")
         self.desc.insert("1.0", data.get("request", ""))
+        self.gemini_prompt.delete("1.0", "end")
+        self.gemini_prompt.insert("1.0", data.get("gemini_request", ""))
         self._draw_area()
         self._draw_visual()
         self.refresh_status(f"Opened {os.path.basename(path)}")
