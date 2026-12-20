@@ -57,3 +57,15 @@ switch the game to borderless or windowed mode.
 - **Export images**: the Gemini image, the area screenshot and your Gemini request, saved to a folder you choose.
 
 Image quality depends on Gemini.
+
+## Gemini website script (no API key)
+
+`gemini_web.py` drives the Gemini website in a real Chrome window. Setup once: `py -m pip install playwright pillow`.
+
+1. Take a screenshot so it is on the clipboard (Win+Shift+S).
+2. Run: `py gemini_web.py --prompt "Remove the lights from this park area"`
+3. The first time, log in to Google in the window that opens. The login is remembered.
+4. It pastes the clipboard image, sends your prompt, waits for the picture and saves it with a
+   page screenshot to `Documents/PC2 AI Theme Creator/gemini_web/<date time>/`.
+
+Use `--prompt-file file.txt` for long instructions, or `--no-image` for text only.
