@@ -40,4 +40,6 @@ instead of guessing in-game names.
   the approved choice, the piece list and the guide.
 - **Export**: writes `concept.png` (or `.jpg`) and `build_guide.md` to a folder.
 
+Only one copy of the app runs at a time: opening it again brings the existing window to the front.
+
 Image and guide quality depend on Gemini. Check the guide against what you see in the game.

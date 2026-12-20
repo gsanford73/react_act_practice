@@ -11,6 +11,7 @@ import io
 import json
 import os
 import queue
+import socket
 import sys
 import threading
 import time
@@ -614,8 +615,87 @@ class App:
         SettingsDialog(self)
 
 
+# ---- single instance -------------------------------------------------------
+# The first copy listens on a private localhost port. A second copy that finds
+# it there asks it to come to the front, then exits. Nothing leaves this PC.
+INSTANCE_PORT = 47653
+HELLO, WELCOME = b"PC2-THEME-SHOW\n", b"PC2-THEME-OK\n"
+
+
+def ask_running_copy_to_show():
+    """Return True if another copy of the app is running (and was told to show itself)."""
+    try:
+        with socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=1.5) as s:
+            s.sendall(HELLO)
+            return s.recv(64) == WELCOME
+    except OSError:
+        return False
+
+
+def claim_single_instance():
+    """Bind the instance port. Returns the listening socket, or None if it is taken."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name == "nt":
+        s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+    else:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", INSTANCE_PORT))
+        s.listen(5)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+def serve_show_requests(listener, root):
+    def bring_to_front():
+        root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(300, lambda: root.attributes("-topmost", False))
+        root.focus_force()
+
+    requests = queue.Queue()
+
+    def check():  # runs on the Tk thread; Tk must not be touched from the socket thread
+        try:
+            while True:
+                requests.get_nowait()
+                bring_to_front()
+        except queue.Empty:
+            pass
+        root.after(200, check)
+
+    root.after(200, check)
+
+    def loop():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(1.5)
+                try:
+                    if conn.recv(64) == HELLO:
+                        conn.sendall(WELCOME)
+                        requests.put(True)
+                except OSError:
+                    pass
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def main():
+    if ask_running_copy_to_show():
+        return  # already open: that window was brought to the front
+    listener = claim_single_instance()
+    if listener is None and ask_running_copy_to_show():
+        return  # another copy started at the same moment
     root = tk.Tk()
+    if listener is not None:
+        serve_show_requests(listener, root)
     App(root)
     root.mainloop()
 
