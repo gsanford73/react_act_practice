@@ -1,7 +1,7 @@
 """PC2 AI Theme Creator
 
-Box 1: screenshot the park area and say what you want; copy it to the Claude
-desktop app, which makes the change in Planet Coaster 2.
+Box 1: screenshot the park area, say what you want, press Execute: Claude
+(computer use) makes the change in Planet Coaster 2 on this PC.
 Box 2 (optional): Gemini creates an image, you make direct changes, then approve it.
 
 Run:  python pc2_ai_theme_creator.py
@@ -98,11 +98,6 @@ STEPS_TEXT = """Gemini only runs from this Gemini box. It only creates images.
 
 4. Approve. The approved image and your screenshot are saved."""
 
-CLAUDE_REQUEST = """In Planet Coaster 2, which is open on my screen: {request}
-
-Only change the area I mean. If you're not sure which pieces I mean, ask me
-before deleting or moving anything."""
-
 
 # ---- config ----------------------------------------------------------------
 def load_config():
@@ -178,8 +173,16 @@ class SettingsDialog(tk.Toplevel):
                         variable=self.demo, style="Panel.TCheckbutton"
                         ).grid(row=5, column=0, columnspan=3, **pad)
 
+        ttk.Label(self, text="Anthropic API key\n(for Execute in PC2)", style="Panel.TLabel"
+                  ).grid(row=6, column=0, **pad)
+        self.akey = tk.StringVar(value=app.anthropic_key)
+        ttk.Entry(self, textvariable=self.akey, width=46, show="•").grid(row=6, column=1, **pad)
+        self.aremember = tk.BooleanVar(value=bool(cfg.get("anthropic_key")))
+        ttk.Checkbutton(self, text="Remember", variable=self.aremember, style="Panel.TCheckbutton"
+                        ).grid(row=6, column=2, **pad)
+
         row = ttk.Frame(self, style="Panel.TFrame")
-        row.grid(row=6, column=0, columnspan=3, sticky="e", padx=10, pady=10)
+        row.grid(row=7, column=0, columnspan=3, sticky="e", padx=10, pady=10)
         ttk.Button(row, text="Cancel", command=self.destroy).pack(side="right", padx=4)
         ttk.Button(row, text="Save", style="Accent.TButton", command=self.save).pack(side="right", padx=4)
 
@@ -214,6 +217,11 @@ class SettingsDialog(tk.Toplevel):
             a.cfg["api_key"] = a.api_key
         else:
             a.cfg.pop("api_key", None)
+        a.anthropic_key = self.akey.get().strip()
+        if self.aremember.get() and a.anthropic_key:
+            a.cfg["anthropic_key"] = a.anthropic_key
+        else:
+            a.cfg.pop("anthropic_key", None)
         save_config(a.cfg)
         a.refresh_status()
         self.destroy()
@@ -293,6 +301,7 @@ class App:
         self.root = root
         self.cfg = load_config()
         self.api_key = os.environ.get("GEMINI_API_KEY") or self.cfg.get("api_key", "")
+        self.anthropic_key = os.environ.get("ANTHROPIC_API_KEY") or self.cfg.get("anthropic_key", "")
         self.image_model = self.cfg.get("image_model", "")
         self.image_models = []
         self.demo = self.cfg.get("demo", False)
@@ -416,10 +425,10 @@ class App:
         ttk.Label(bottom, text="What do you want here?", style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
         self.desc = self._text(bottom, 4)
         self.desc.pack(fill="x")
-        self.claude_btn = ttk.Button(bottom, text="Copy for Claude desktop", style="Accent.TButton",
-                                     command=self.copy_for_claude)
-        self.claude_btn.pack(fill="x", pady=(8, 0))
-        ttk.Label(bottom, text="Paste it into the Claude desktop app: Claude makes the change in PC2.",
+        self.exec_btn = ttk.Button(bottom, text="▶ Execute in PC2", style="Accent.TButton",
+                                   command=self.execute)
+        self.exec_btn.pack(fill="x", pady=(8, 0))
+        ttk.Label(bottom, text="Claude does it in the game. STOP: mouse to top-left corner.",
                   style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
         self.area_canvas = tk.Canvas(inner, bg=PANEL_DARK, highlightthickness=0, width=200, height=120)
         self.area_canvas.pack(fill="both", expand=True, pady=(6, 0))
@@ -493,7 +502,8 @@ class App:
                 msg = f"Ready  ·  Gemini image model: {self.image_model}"
         self.status.config(text=msg)
         has = self.visual is not None
-        for btn, need_visual in [(self.send_btn, False), (self.shot_btn, False), (self.change_btn, True),
+        for btn, need_visual in [(self.send_btn, False), (self.shot_btn, False), (self.exec_btn, False),
+                                 (self.change_btn, True),
                                  (self.approve_btn, True), (self.export_btn, True)]:
             btn.state(["disabled"] if self.busy or (need_visual and not has) else ["!disabled"])
         self._update_send_button()
@@ -601,15 +611,51 @@ class App:
         else:
             self.send_btn.config(text="Gemini", style="TButton", command=self.show_steps)
 
-    def copy_for_claude(self):
+    def execute(self):
         request = self.desc.get("1.0", "end").strip()
         if not request:
-            messagebox.showinfo(APP_NAME, "Type what you want in 'What do you want here?' first.")
+            messagebox.showinfo(APP_NAME, "Type what you want in 'What do you want here?' first, "
+                                          "e.g. 'Remove the lights'.")
             return
-        text = CLAUDE_REQUEST.format(request=request)
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.refresh_status("Copied. Paste it into the Claude desktop app with Ctrl+V.")
+        try:
+            import pc2_executor
+        except ImportError as e:
+            messagebox.showerror(APP_NAME, f"Missing package ({e.name}). In the app folder run:\n\n"
+                                           "py -m pip install -r requirements.txt")
+            return
+        if not messagebox.askyesno(APP_NAME, "Claude will now control your mouse and keyboard to do this "
+                                   f"in Planet Coaster 2:\n\n\"{request}\"\n\n"
+                                   "Have PC2 open and visible. Don't touch the mouse while it works.\n"
+                                   "To STOP at any time, move the mouse hard into the TOP-LEFT corner.\n\n"
+                                   "This uses your Anthropic API key (it costs a little per run). Start?"):
+            return
+        log_dir = os.path.join(os.path.expanduser("~"), "Documents", "PC2 AI Theme Creator", "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, time.strftime("%Y-%m-%d %H-%M-%S") + ".txt")
+        area = self.area
+
+        def log(line):
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + line + "\n")
+
+        def work():
+            log(f"Request: {request}")
+            ex = pc2_executor.PC2Executor(api_key=self.anthropic_key or None, log=log)
+            result = ex.run(request, area["image"] if area else None)
+            log(f"Result: {result}")
+            return result
+
+        def done(result):
+            self.root.deiconify()
+            self.root.lift()
+            messagebox.showinfo(APP_NAME, f"{result}\n\nFull log: {log_path}")
+
+        def fail(err):
+            self.root.deiconify()
+            messagebox.showerror(APP_NAME, f"Execute failed: {err}\n\nLog: {log_path}")
+
+        self.root.iconify()  # get the app out of the way so Claude sees the game
+        self.run_task("Claude is working in PC2", work, done, fail)
 
     def show_steps(self):
         messagebox.showinfo(APP_NAME + " - steps", STEPS_TEXT)
@@ -629,7 +675,7 @@ class App:
         self.refresh_status(f"Approved. Saved to {folder}")
         messagebox.showinfo(APP_NAME, "Approved.\n\nThe approved image and your area screenshot are saved in:\n"
                             f"{folder}\n\nTo build it in Planet Coaster 2, say what you want in 'What do you want "
-                            "here?' and use 'Copy for Claude desktop'.")
+                            "here?' and press 'Execute in PC2'.")
 
     # -- drawing ------------------------------------------------------------
     def _fit(self, canvas, data, key):

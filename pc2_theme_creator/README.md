@@ -5,9 +5,12 @@ A desktop app for changing your Planet Coaster 2 park.
 **1. Area to Update or Create** (changes in the game; no Gemini)
 - Take a screenshot of the spot in your park and click this box to put it there.
 - Type what you want in **What do you want here?**, e.g. "Remove the lights".
-- Press **Copy for Claude desktop**, then paste it (Ctrl+V) into the Claude desktop app on your
-  laptop. Claude's computer use looks at your screen and makes the change in PC2.
-  This app can't edit the game itself: PC2 has no way for other programs to place or delete pieces.
+- Press **▶ Execute in PC2**. The app minimizes and Claude (computer use, model `claude-opus-5-5`)
+  takes screenshots and uses your mouse and keyboard to make the change in the game, then
+  shows you what it did. Every step is logged in `Documents/PC2 AI Theme Creator/logs/`.
+- **To STOP**: move the mouse hard into the **top-left corner** of the screen.
+- Have PC2 open and visible first, and don't touch the mouse while it works.
+  Each run uses your Anthropic API account, so it costs a little money.
 
 **2. Gemini** (optional; only runs when you use it)
 - Type what Gemini should create in **What should Gemini create?** The button next to it says
@@ -25,6 +28,8 @@ A desktop app for changing your Planet Coaster 2 park.
 3. Get a Gemini API key from Google AI Studio.
 4. `py pc2_ai_theme_creator.py`
 5. Open **Settings**, paste your key, press **Fetch models**, then pick an image model.
+6. For **Execute in PC2**, sign in to Anthropic once: `ant auth login` (Claude Console account),
+   or set the `ANTHROPIC_API_KEY` environment variable, or paste a key in Settings.
 
 The key can also come from the `GEMINI_API_KEY` environment variable. "Remember key" saves it in
 plain text in `~/.pc2_ai_theme_creator.json`.
