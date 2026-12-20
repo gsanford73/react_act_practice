@@ -75,11 +75,11 @@ def _image_part(image_bytes, mime):
     return {"inlineData": {"mimeType": mime, "data": base64.b64encode(image_bytes).decode()}}
 
 
-def generate_image(api_key, model, prompt, ref_image=None, ref_mime="image/png"):
-    """Text (+ optional reference image) -> (image_bytes, mime_type, text_notes)."""
+def generate_image(api_key, model, prompt, images=()):
+    """Text (+ optional reference images as (bytes, mime) pairs) -> (image_bytes, mime_type, text_notes)."""
     parts = [{"text": prompt}]
-    if ref_image:
-        parts.append(_image_part(ref_image, ref_mime))
+    for data, mime in images:
+        parts.append(_image_part(data, mime))
     body = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},

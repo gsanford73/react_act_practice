@@ -34,6 +34,24 @@ of a CSV; lines starting with `#` are skipped). When a list is loaded, the build
 pieces from it. Without a list, the guide describes pieces by shape, size, material and colour
 instead of guessing in-game names.
 
+## Screenshots
+
+**📷 Take screenshot** (or Ctrl+Shift+S) hides the app and shows your screen. Drag a box around the
+part you want; Enter takes the whole screen, Esc cancels. Pick a **delay** first if you need time to
+click back into the game.
+
+The screenshot is then held, shown in a blue bar, until you left-click where it should go:
+
+- **Describe box**: Gemini uses it as a reference image when drawing your concept.
+- **Refine box**: it's sent with your feedback ("make it look like this"); it's cleared once used.
+- **Visual area**: it becomes a new version you can refine or approve.
+
+Clicking anywhere else keeps holding it. Esc or **Discard** throws it away. If you already took a
+screenshot with Windows (Win+Shift+S), press Ctrl+Shift+V in the app to hold that one instead.
+
+The picker covers your main monitor. If the game runs in exclusive fullscreen and the capture comes out
+black, switch PC2 to borderless/windowed mode.
+
 ## Projects and export
 
 - **Save project / Open project**: a `.pc2theme` file holding your description, every image version,

@@ -18,7 +18,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageEnhance, ImageGrab, ImageTk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gemini_client as gemini  # noqa: E402
@@ -49,6 +49,16 @@ Requirements:
 - Make it buildable: clear structure, distinct facade, signage area, lighting,
   and a believable footprint on flat ground.
 - No text, captions, watermarks or UI overlays in the image."""
+
+DESC_REF_NOTE = """
+
+A reference screenshot is attached. Use it as a guide for style, layout,
+colours and scale, but create a new image for the theme described above."""
+
+REFINE_REF_NOTE = """
+
+The second attached image is a reference screenshot showing what the change
+should look like. Apply that look to the first image."""
 
 REFINE_PROMPT = """Here is the current concept image for a Planet Coaster 2 build.
 Original theme description:
@@ -111,7 +121,7 @@ def save_config(cfg):
 
 
 # ---- demo backend (no API key needed, for trying the UI) -------------------
-def demo_image(prompt, ref_image=None):
+def demo_image(prompt, images=()):
     time.sleep(1.0)
     img = Image.new("RGB", (1024, 640), "#1b1030")
     d = ImageDraw.Draw(img)
@@ -221,6 +231,74 @@ class SettingsDialog(tk.Toplevel):
         self.destroy()
 
 
+# ---- screenshot area picker -------------------------------------------------
+class ScreenshotOverlay(tk.Toplevel):
+    """Full-screen picture of the screen; drag a box to choose the area to keep."""
+
+    def __init__(self, app, shot):
+        super().__init__(app.root)
+        self.app, self.shot = app, shot
+        self.overrideredirect(True)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        self.geometry(f"{sw}x{sh}+0+0")
+        self.attributes("-topmost", True)
+        # Windows display scaling: the screenshot is in real pixels, the window in scaled units
+        self.scale_x, self.scale_y = shot.width / sw, shot.height / sh
+        view = shot.resize((sw, sh)) if (shot.width, shot.height) != (sw, sh) else shot
+        self.view = view
+        self._dim = ImageTk.PhotoImage(ImageEnhance.Brightness(view).enhance(0.45))
+        self.canvas = tk.Canvas(self, width=sw, height=sh, highlightthickness=0, cursor="crosshair")
+        self.canvas.pack()
+        self.canvas.create_image(0, 0, anchor="nw", image=self._dim)
+        self.canvas.create_rectangle(sw // 2 - 330, 14, sw // 2 + 330, 54, fill=BG, outline=ACCENT2)
+        self.canvas.create_text(sw // 2, 34, fill=TEXT, font=("Segoe UI", 12, "bold"),
+                                text="Drag to select an area   ·   Enter = whole screen   ·   Esc = cancel")
+        self.start = None
+        self._bright = None
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Escape>", lambda e: self._finish(None))
+        self.bind("<Return>", lambda e: self._finish(self.shot))
+        self.focus_force()
+        self.grab_set()
+
+    def _press(self, e):
+        self.start = (e.x, e.y)
+
+    def _drag(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        box = (min(x0, e.x), min(y0, e.y), max(x0, e.x), max(y0, e.y))
+        self.canvas.delete("sel")
+        if box[2] - box[0] > 1 and box[3] - box[1] > 1:
+            self._bright = ImageTk.PhotoImage(self.view.crop(box))
+            self.canvas.create_image(box[0], box[1], anchor="nw", image=self._bright, tags="sel")
+        self.canvas.create_rectangle(*box, outline=ACCENT2, width=2, tags="sel")
+        self.canvas.create_text(box[0] + 4, box[3] + 14, anchor="w", fill=ACCENT2, tags="sel",
+                                text=f"{int((box[2] - box[0]) * self.scale_x)} × "
+                                     f"{int((box[3] - box[1]) * self.scale_y)}")
+
+    def _release(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        self.start = None
+        left, top, right, bottom = min(x0, e.x), min(y0, e.y), max(x0, e.x), max(y0, e.y)
+        if right - left < 8 or bottom - top < 8:
+            self.canvas.delete("sel")  # too small - treat as a stray click, try again
+            return
+        box = (int(left * self.scale_x), int(top * self.scale_y),
+               int(right * self.scale_x), int(bottom * self.scale_y))
+        self._finish(self.shot.crop(box))
+
+    def _finish(self, image):
+        self.grab_release()
+        self.destroy()
+        self.app._overlay_done(image)
+
+
 # ---- main window -----------------------------------------------------------
 class App:
     STEPS = ["1 Describe", "2 Visualize", "3 Approve", "4 Build guide"]
@@ -241,6 +319,10 @@ class App:
         self.busy = False
         self.jobs = queue.Queue()
         self._photo = None
+        self.held = None        # screenshot waiting to be placed: {"image": bytes, "mime": str}
+        self.desc_ref = None    # reference screenshot attached to the Describe box
+        self.refine_ref = None  # reference screenshot attached to the Refine box
+        self._thumbs = {}
 
         root.title(APP_NAME)
         root.geometry("1200x780")
@@ -279,6 +361,11 @@ class App:
         s.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6))
         s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", TEXT)])
         s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL)
+        s.configure("TCombobox", fieldbackground=FIELD, background=FIELD, foreground=TEXT, arrowcolor=TEXT)
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", TEXT)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", TEXT)])
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
 
     def _text(self, parent, height):
         return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=TEXT, insertbackground=TEXT,
@@ -291,6 +378,14 @@ class App:
         for label, cmd in [("Settings", self.open_settings), ("Open project", self.open_project),
                            ("Save project", self.save_project), ("Load game piece list", self.load_pieces)]:
             ttk.Button(top, text=label, command=cmd).pack(side="right", padx=3)
+        self.delay = ttk.Combobox(top, width=7, state="readonly",
+                                  values=["no delay", "3 s", "5 s", "10 s"])
+        self.delay.set("no delay")
+        self.delay.pack(side="right", padx=(3, 12))
+        ttk.Label(top, text="delay", foreground=MUTED).pack(side="right")
+        self.shot_btn = ttk.Button(top, text="📷 Take screenshot", style="Accent.TButton",
+                                   command=self.take_screenshot)
+        self.shot_btn.pack(side="right", padx=3)
 
         steps = ttk.Frame(self.root)
         steps.pack(fill="x", padx=16, pady=(0, 8))
@@ -302,8 +397,20 @@ class App:
             if i < len(self.STEPS) - 1:
                 ttk.Label(steps, text="  ›  ", style="Step.TLabel").pack(side="left")
 
+        # banner shown while a screenshot is waiting to be placed
+        self.hold_bar = tk.Frame(self.root, bg=ACCENT2)
+        self.hold_thumb = tk.Label(self.hold_bar, bg=ACCENT2)
+        self.hold_thumb.pack(side="left", padx=8, pady=4)
+        self.hold_text = tk.Label(self.hold_bar, bg=ACCENT2, fg=BG, font=("Segoe UI", 10, "bold"),
+                                  text="Screenshot held. Left-click the Describe box, the Refine box "
+                                       "or the Visual area to place it.   Esc = discard")
+        self.hold_text.pack(side="left")
+        tk.Button(self.hold_bar, text="Discard", command=self.discard_held, relief="flat",
+                  bg=BG, fg=TEXT, activebackground=FIELD, activeforeground=TEXT).pack(side="right", padx=8)
+
         body = ttk.Frame(self.root)
         body.pack(fill="both", expand=True, padx=14)
+        self.body = body
 
         # left column
         left = ttk.Frame(body, style="Panel.TFrame", width=380)
@@ -314,20 +421,22 @@ class App:
 
         ttk.Label(inner, text="Describe your theme", style="H.TLabel").pack(anchor="w")
         ttk.Label(inner, text="What, where, mood, colours, era, size...", style="Muted.TLabel").pack(anchor="w")
-        self.desc = self._text(inner, 7)
-        self.desc.pack(fill="x", pady=(4, 6))
+        self.desc = self._text(inner, 5)
+        self.desc.pack(fill="x", pady=(4, 2))
+        self.desc_att = self._attachment_row(inner, "desc")
         self.gen_btn = ttk.Button(inner, text="Generate visual", style="Accent.TButton", command=self.generate)
         self.gen_btn.pack(fill="x")
 
         ttk.Label(inner, text="Refine", style="H.TLabel").pack(anchor="w", pady=(14, 0))
         ttk.Label(inner, text="Tell Gemini what to change in the current visual", style="Muted.TLabel").pack(anchor="w")
         self.feedback = self._text(inner, 3)
-        self.feedback.pack(fill="x", pady=(4, 6))
+        self.feedback.pack(fill="x", pady=(4, 2))
+        self.refine_att = self._attachment_row(inner, "refine")
         self.refine_btn = ttk.Button(inner, text="Refine current visual", command=self.refine)
         self.refine_btn.pack(fill="x")
 
         ttk.Label(inner, text="Versions", style="H.TLabel").pack(anchor="w", pady=(14, 4))
-        self.version_list = tk.Listbox(inner, height=6, bg=FIELD, fg=TEXT, relief="flat",
+        self.version_list = tk.Listbox(inner, height=3, bg=FIELD, fg=TEXT, relief="flat",
                                        selectbackground=ACCENT, selectforeground=BG, activestyle="none",
                                        highlightthickness=0)
         self.version_list.pack(fill="both", expand=True)
@@ -348,6 +457,11 @@ class App:
         self.canvas = tk.Canvas(vis, bg=PANEL, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self._show_image())
+        self.drop_targets = {self.desc: "desc", self.feedback: "refine", self.canvas: "visual"}
+        self.root.bind_all("<Button-1>", self._on_click_anywhere, add="+")
+        self.root.bind_all("<Escape>", lambda e: self.discard_held() if self.held else None, add="+")
+        self.root.bind("<Control-Shift-S>", lambda e: self.take_screenshot())
+        self.root.bind("<Control-Shift-V>", lambda e: self.paste_clipboard_image())
         self.tabs.add(vis, text="Visual")
         g = ttk.Frame(self.tabs, style="Panel.TFrame")
         self.guide_box = scrolledtext.ScrolledText(g, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
@@ -382,6 +496,7 @@ class App:
         self.status.config(text=msg)
         has = self.current is not None
         self.gen_btn.state(["disabled"] if self.busy else ["!disabled"])
+        self.shot_btn.state(["disabled"] if self.busy else ["!disabled"])
         self.refine_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
         self.approve_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
         self.export_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
@@ -443,11 +558,126 @@ class App:
             pass
         self.root.after(100, self._poll)
 
-    def _img_call(self, prompt, ref=None, mime="image/png"):
+    def _img_call(self, prompt, images=()):
+        images = list(images)
         if self.demo:
-            return lambda: demo_image(prompt, ref)
+            return lambda: demo_image(prompt, images)
         key, model = self.api_key, self.image_model
-        return lambda: gemini.generate_image(key, model, prompt, ref, mime)
+        return lambda: gemini.generate_image(key, model, prompt, images)
+
+    # -- screenshots ----------------------------------------------------------
+    def take_screenshot(self):
+        if self.busy:
+            return
+        delay = {"3 s": 3, "5 s": 5, "10 s": 10}.get(self.delay.get(), 0)
+        self.root.withdraw()  # hide the app so it isn't in the picture
+        # give the window time to disappear (and you time to switch to the game)
+        self.root.after(350 + delay * 1000, self._grab_screen)
+
+    def _grab_screen(self):
+        try:
+            shot = ImageGrab.grab()
+        except Exception as e:
+            self.root.deiconify()
+            messagebox.showerror(APP_NAME, f"Could not take a screenshot: {e}")
+            return
+        ScreenshotOverlay(self, shot)
+
+    def _overlay_done(self, image):
+        """Called by the overlay with the cropped PIL image, or None if cancelled."""
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        if image is not None:
+            self.hold(image)
+
+    def paste_clipboard_image(self):
+        """Ctrl+Shift+V: hold an image already on the system clipboard (e.g. from Win+Shift+S)."""
+        try:
+            img = ImageGrab.grabclipboard()
+        except Exception:
+            img = None
+        if not isinstance(img, Image.Image):
+            self.refresh_status("No image on the clipboard.")
+            return
+        self.hold(img)
+
+    def hold(self, pil_image):
+        buf = io.BytesIO()
+        pil_image.convert("RGB").save(buf, "PNG")
+        self.held = {"image": buf.getvalue(), "mime": "image/png"}
+        self._thumbs["held"] = self._thumb(self.held["image"], (72, 44))
+        self.hold_thumb.config(image=self._thumbs["held"])
+        self.hold_bar.pack(fill="x", padx=14, pady=(0, 8), before=self.body)
+        for w in self.drop_targets:
+            w.config(highlightthickness=2, highlightbackground=ACCENT2, highlightcolor=ACCENT2,
+                     cursor="hand2")
+        self.refresh_status(f"Screenshot held ({pil_image.width}×{pil_image.height}). "
+                            "Click a box to place it.")
+
+    def discard_held(self):
+        self.held = None
+        self.hold_bar.pack_forget()
+        for w in self.drop_targets:
+            w.config(highlightthickness=0, cursor="xterm" if isinstance(w, tk.Text) else "")
+        self.refresh_status()
+
+    def _on_click_anywhere(self, event):
+        if not self.held:
+            return None
+        target = self.drop_targets.get(event.widget)
+        if target is None:
+            return None  # not a box: keep holding the screenshot
+        shot = self.held
+        self.discard_held()
+        self.place_screenshot(target, shot)
+        return "break"
+
+    def place_screenshot(self, target, shot):
+        if target == "desc":
+            self.desc_ref = shot
+            self._refresh_attachment("desc")
+            self.refresh_status("Screenshot attached to Describe: Gemini will use it as a reference.")
+        elif target == "refine":
+            self.refine_ref = shot
+            self._refresh_attachment("refine")
+            self.refresh_status("Screenshot attached to Refine: it will be sent with your feedback.")
+        else:
+            self._add_version((shot["image"], shot["mime"], "Your screenshot."), "", "Screenshot")
+            self.refresh_status("Screenshot added as a new version: refine it or approve it.")
+
+    def _thumb(self, data, size):
+        img = Image.open(io.BytesIO(data))
+        img.thumbnail(size)
+        return ImageTk.PhotoImage(img)
+
+    def _attachment_row(self, parent, which):
+        row = ttk.Frame(parent, style="Panel.TFrame")
+        row.pack(fill="x", pady=(0, 6))
+        row.thumb = tk.Label(row, bg=PANEL)
+        row.thumb.pack(side="left")
+        row.label = ttk.Label(row, text="", style="Muted.TLabel")
+        row.label.pack(side="left", padx=6)
+        row.remove = ttk.Button(row, text="✕", command=lambda: self._remove_attachment(which))
+        self.root.after(0, lambda: self._refresh_attachment(which))
+        return row
+
+    def _remove_attachment(self, which):
+        setattr(self, f"{which}_ref", None)
+        self._refresh_attachment(which)
+
+    def _refresh_attachment(self, which):
+        row = self.desc_att if which == "desc" else self.refine_att
+        ref = getattr(self, f"{which}_ref")
+        if ref:
+            self._thumbs[which] = self._thumb(ref["image"], (64, 40))
+            row.thumb.config(image=self._thumbs[which])
+            row.label.config(text="Reference screenshot attached")
+            row.remove.pack(side="right")
+        else:
+            row.thumb.config(image="")
+            row.label.config(text="📷 Tip: take a screenshot and click here to attach it")
+            row.remove.pack_forget()
 
     # -- actions ------------------------------------------------------------
     def generate(self):
@@ -458,7 +688,11 @@ class App:
         if not self._ready():
             return
         prompt = VISUAL_PROMPT.format(desc=desc)
-        self.run_task("Gemini is drawing your concept", self._img_call(prompt),
+        images = []
+        if self.desc_ref:
+            prompt += DESC_REF_NOTE
+            images.append((self.desc_ref["image"], self.desc_ref["mime"]))
+        self.run_task("Gemini is drawing your concept", self._img_call(prompt, images),
                       lambda r: self._add_version(r, prompt, "New"))
 
     def refine(self):
@@ -470,8 +704,16 @@ class App:
             return
         v = self.versions[self.current]
         prompt = REFINE_PROMPT.format(desc=self.desc.get("1.0", "end").strip(), feedback=fb)
-        self.run_task("Gemini is refining the concept", self._img_call(prompt, v["image"], v["mime"]),
-                      lambda r: self._add_version(r, prompt, "Refined: " + fb[:30]))
+        images = [(v["image"], v["mime"])]
+        if self.refine_ref:
+            prompt += REFINE_REF_NOTE
+            images.append((self.refine_ref["image"], self.refine_ref["mime"]))
+
+        def done(r):
+            self._add_version(r, prompt, "Refined: " + fb[:30])
+            self._remove_attachment("refine")  # used up, like the feedback text
+
+        self.run_task("Gemini is refining the concept", self._img_call(prompt, images), done)
 
     def _add_version(self, result, prompt, label):
         image, mime, notes = result
@@ -577,6 +819,8 @@ class App:
             "guide": self.guide_box.get("1.0", "end").strip(),
             "approved": self.approved,
             "pieces": self.pieces,
+            "desc_ref": ({**self.desc_ref, "image": base64.b64encode(self.desc_ref["image"]).decode()}
+                         if self.desc_ref else None),
             "versions": [{**v, "image": base64.b64encode(v["image"]).decode()} for v in self.versions],
         }
         with open(path, "w", encoding="utf-8") as f:
@@ -598,6 +842,9 @@ class App:
             return
         self.versions = versions
         self.pieces = data.get("pieces", [])
+        ref = data.get("desc_ref")
+        self.desc_ref = {**ref, "image": base64.b64decode(ref["image"])} if ref else None
+        self._refresh_attachment("desc")
         self.approved = data.get("approved")
         self.desc.delete("1.0", "end")
         self.desc.insert("1.0", data.get("description", ""))
