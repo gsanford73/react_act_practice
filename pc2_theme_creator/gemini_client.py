@@ -98,10 +98,11 @@ def generate_image(api_key, model, prompt, images=()):
     return image, mime, "\n".join(notes)
 
 
-def generate_text(api_key, model, prompt, image=None, mime="image/png"):
+def generate_text(api_key, model, prompt, images=()):
+    """Text (+ optional images as (bytes, mime) pairs) -> text."""
     parts = [{"text": prompt}]
-    if image:
-        parts.append(_image_part(image, mime))
+    for data, mime in images:
+        parts.append(_image_part(data, mime))
     body = {"contents": [{"role": "user", "parts": parts}]}
     resp = _request(api_key, "POST", f"models/{model}:generateContent", body)
     text = "\n".join(p["text"] for p in _parts(resp) if "text" in p)
