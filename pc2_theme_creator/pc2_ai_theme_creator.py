@@ -1,8 +1,7 @@
 """PC2 AI Theme Creator
 
 Box 1: screenshot the park area and say what you want.
-Box 2: Gemini draws it, you make direct changes, approve it, and Gemini writes
-a step-by-step build guide you follow in Planet Coaster 2.
+Box 2: Gemini creates the image, you make direct changes, then approve it.
 
 Run:  python pc2_ai_theme_creator.py
 Needs: Python 3.9+ with tkinter, and Pillow  (pip install -r requirements.txt)
@@ -39,6 +38,7 @@ CORAL_RED = "#E63946"      # discard / remove
 NAVY = "#002B5C"           # dark text on bright colours and in white boxes
 PANEL_BLUE = "#004A9F"     # panels, a shade darker than COASTER_BLUE
 MUTED = "#CFE3FF"          # secondary text on blue
+PANEL_DARK = "#00336E"     # picture backgrounds
 
 BG = COASTER_BLUE
 PANEL = PANEL_BLUE
@@ -76,42 +76,29 @@ and keep everything else exactly the same:
 
 No text, captions, watermarks or game UI in the image."""
 
-AREA_GUIDE_NOTE = """The second attached image is a screenshot of the area as it is now in the
-player's park. Write the guide as changes to that existing area: what to remove,
-what to keep and what to add."""
+QUESTION_NOTE = """
 
-GUIDE_PROMPT = """You are helping a Planet Coaster 2 player build the first attached image
-(their approved visual) in the game's build mode.
+If something important is unclear, still make your best image, then ask at most
+two short questions in text so the player can answer them in the next change."""
 
-What the player asked for:
-{desc}
 
-{area_note}
+STEPS_TEXT = """1. Take a screenshot of the spot in your park (📷 Take screenshot),
+   then click the 'Area to Update or Create' box to put it there.
+   Leave it empty to start from scratch.
 
-{pieces_block}
+2. Type what you want in 'What do you want here?'.
+   This button then becomes 'Send to Gemini'.
 
-Write a practical build guide in Markdown with these sections:
-1. Overview - one paragraph on the look and feel.
-2. Footprint & layout - approximate size in metres, orientation, entrance/exit,
-   where paths connect.
-3. Colour palette - 4-8 colours with hex codes and where each is used.
-4. Build order - numbered steps: foundation, walls, roof, facade, signage,
-   interior, lighting, landscaping. Each step says what to place, roughly where,
-   and roughly how big.
-5. Lighting & effects - day and night look.
-6. Guest flow & extras - queue/paths, nearby facilities, benches, bins.
-7. Final checklist.
+3. Send to Gemini. Gemini creates the image.
 
-Accuracy rules (important):
-- Do NOT invent names of specific in-game pieces, menus, buttons or tools.
-{piece_rule}
-- If you are unsure about a game mechanic, say so instead of guessing."""
+4. Want something different? Type it in 'Direct change' and press
+   'Apply change'. Repeat until it's right. Any questions Gemini has
+   show up in 'Questions from Gemini'.
 
-PIECES_WITH_LIST = """Available pieces (exported from the player's own game - use ONLY these
-names when naming a piece):
-{pieces}"""
-RULE_WITH_LIST = "- You may name a piece only if it appears exactly in the 'Available pieces' list; otherwise describe it generically."
-RULE_NO_LIST = "- Describe pieces generically by shape, material, size and colour (e.g. 'a 4 m tall brick wall section')."
+5. Approve. The approved image and your screenshot are saved.
+
+6. Build it in Planet Coaster 2: not done by the app yet. The game has
+   no way for other programs to place pieces."""
 
 
 # ---- config ----------------------------------------------------------------
@@ -143,16 +130,10 @@ def demo_image(prompt, images=()):
     d.rectangle([450, 360, 574, 470], fill=CORAL_RED, outline=WHITE, width=4)
     d.rectangle([330, 200, 694, 260], fill=SUN_YELLOW)
     d.text((340, 520), "DEMO MODE - placeholder image (no Gemini call made)", fill=WHITE)
-    d.text((340, 545), "Add a Gemini API key in Settings for real concept art.", fill=NAVY)
+    d.text((340, 545), "Add a Gemini API key in Settings for real images.", fill=NAVY)
     buf = io.BytesIO()
     img.save(buf, "PNG")
-    return buf.getvalue(), "image/png", "Demo mode."
-
-
-def demo_text(prompt, images=()):
-    time.sleep(1.0)
-    return ("# Demo build guide\n\nThis is placeholder text from demo mode. Turn demo mode off "
-            "in Settings and add your Gemini API key to get a real guide.\n")
+    return buf.getvalue(), "image/png", "Demo question: which side should the entrance face?"
 
 
 # ---- settings dialog -------------------------------------------------------
@@ -184,11 +165,7 @@ class SettingsDialog(tk.Toplevel):
         self.image_model = ttk.Combobox(self, width=44, values=app.image_models)
         self.image_model.set(app.image_model)
         self.image_model.grid(row=2, column=1, **pad)
-        ttk.Label(self, text="Text model", style="Panel.TLabel").grid(row=3, column=0, **pad)
-        self.text_model = ttk.Combobox(self, width=44, values=app.text_models)
-        self.text_model.set(app.text_model)
-        self.text_model.grid(row=3, column=1, **pad)
-        ttk.Button(self, text="Fetch models", command=self.fetch).grid(row=2, column=2, rowspan=2, **pad)
+        ttk.Button(self, text="Fetch models", command=self.fetch).grid(row=2, column=2, **pad)
         self.info = ttk.Label(self, text="'Fetch models' asks Gemini which models your key can use.",
                               style="Muted.TLabel")
         self.info.grid(row=4, column=0, columnspan=3, **pad)
@@ -208,16 +185,14 @@ class SettingsDialog(tk.Toplevel):
         self.info.config(text="Asking Gemini for models...")
 
         def done(result):
-            image, text = result
+            image = result
             if not self.winfo_exists():
                 return
             self.image_model.config(values=image)
-            self.text_model.config(values=text)
             if image and self.image_model.get() not in image:
                 self.image_model.set(image[0])
-            if text and self.text_model.get() not in text:
-                self.text_model.set(text[0])
-            self.info.config(text=f"Found {len(image)} image model(s) and {len(text)} text model(s).")
+            self.info.config(text=f"Found {len(image)} image model(s)." if image
+                             else "Your key has no image models.")
 
         def fail(err):
             if self.winfo_exists():
@@ -229,11 +204,9 @@ class SettingsDialog(tk.Toplevel):
         a = self.app
         a.api_key = self.key.get().strip()
         a.image_model = self.image_model.get().strip()
-        a.text_model = self.text_model.get().strip()
         a.image_models = list(self.image_model.cget("values"))
-        a.text_models = list(self.text_model.cget("values"))
         a.demo = self.demo.get()
-        a.cfg.update(image_model=a.image_model, text_model=a.text_model, demo=a.demo)
+        a.cfg.update(image_model=a.image_model, demo=a.demo)
         if self.remember.get():
             a.cfg["api_key"] = a.api_key
         else:
@@ -318,14 +291,11 @@ class App:
         self.cfg = load_config()
         self.api_key = os.environ.get("GEMINI_API_KEY") or self.cfg.get("api_key", "")
         self.image_model = self.cfg.get("image_model", "")
-        self.text_model = self.cfg.get("text_model", "")
-        self.image_models, self.text_models = [], []
+        self.image_models = []
         self.demo = self.cfg.get("demo", False)
-        self.pieces = []
         self.area = None      # screenshot of the park area: {"image": bytes, "mime": str}
         self.visual = None    # Gemini's current visual: {"image": bytes, "mime": str}
         self.approved = False
-        self.guide = ""
         self.held = None      # screenshot waiting to be placed
         self.busy = False
         self.jobs = queue.Queue()
@@ -394,8 +364,7 @@ class App:
         file.add_command(label="Open project...", command=self.open_project)
         file.add_command(label="Save project...", command=self.save_project)
         file.add_separator()
-        file.add_command(label="Export image + build guide...", command=self.export)
-        file.add_command(label="Load game piece list...", command=self.load_pieces)
+        file.add_command(label="Export images...", command=self.export)
         file.add_separator()
         file.add_command(label="Settings...", command=self.open_settings)
         file.add_command(label="Exit", command=self.root.destroy)
@@ -444,11 +413,11 @@ class App:
         ttk.Label(bottom, text="What do you want here?", style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
         self.desc = self._text(bottom, 4)
         self.desc.pack(fill="x")
-        self.send_btn = ttk.Button(bottom, text="Send to Gemini", style="Accent.TButton", command=self.send)
+        # one button: "Gemini" (shows the steps) while the box is empty, "Send to Gemini" once you type
+        self.send_btn = ttk.Button(bottom, text="Gemini", command=self.show_steps)
         self.send_btn.pack(fill="x", pady=(8, 0))
-        self.pieces_lbl = ttk.Label(bottom, text="", style="Muted.TLabel")
-        self.pieces_lbl.pack(anchor="w", pady=(6, 0))
-        self.area_canvas = tk.Canvas(inner, bg=FIELD_TEXT, highlightthickness=0, width=200, height=120)
+        self.desc.bind("<<Modified>>", self._desc_changed)
+        self.area_canvas = tk.Canvas(inner, bg=PANEL_DARK, highlightthickness=0, width=200, height=120)
         self.area_canvas.pack(fill="both", expand=True, pady=(6, 0))
         self.area_canvas.bind("<Configure>", lambda e: self._draw_area())
         self.area_remove = ttk.Button(self.area_canvas, text="✕ Remove", style="Danger.TButton",
@@ -472,24 +441,18 @@ class App:
         self.change_btn.pack(side="left", fill="y", padx=(8, 0))
         row2 = tk.Frame(rbottom, bg=PANEL)
         row2.pack(fill="x", pady=(8, 0))
-        self.approve_btn = ttk.Button(row2, text="Approve & write build guide", style="Ok.TButton",
-                                      command=self.approve)
+        self.approve_btn = ttk.Button(row2, text="✔ Approve", style="Ok.TButton", command=self.approve)
         self.approve_btn.pack(side="left", fill="x", expand=True)
         self.export_btn = ttk.Button(row2, text="Export", command=self.export)
         self.export_btn.pack(side="left", padx=(8, 0))
-        self.tabs = ttk.Notebook(rin)
-        self.tabs.pack(fill="both", expand=True, pady=(6, 0))
-        vis = tk.Frame(self.tabs, bg=PANEL)
-        self.canvas = tk.Canvas(vis, bg=PANEL, highlightthickness=0, width=300, height=120)
-        self.canvas.pack(fill="both", expand=True)
+        ttk.Label(rbottom, text="Questions from Gemini", style="H.TLabel").pack(anchor="w", pady=(10, 2))
+        self.questions = scrolledtext.ScrolledText(rbottom, wrap="word", height=3, width=40, bg=FIELD,
+                                                   fg=FIELD_TEXT, relief="flat", padx=8, pady=6,
+                                                   font=("Segoe UI", 10), state="disabled")
+        self.questions.pack(fill="x")
+        self.canvas = tk.Canvas(rin, bg=PANEL_DARK, highlightthickness=0, width=300, height=120)
+        self.canvas.pack(fill="both", expand=True, pady=(6, 0))
         self.canvas.bind("<Configure>", lambda e: self._draw_visual())
-        self.tabs.add(vis, text="Visual")
-        g = tk.Frame(self.tabs, bg=PANEL)
-        self.guide_box = scrolledtext.ScrolledText(g, wrap="word", height=6, width=40, bg=FIELD, fg=FIELD_TEXT, relief="flat",
-                                                   insertbackground=FIELD_TEXT, padx=12, pady=10,
-                                                   font=("Consolas", 10))
-        self.guide_box.pack(fill="both", expand=True)
-        self.tabs.add(g, text="Build guide")
 
         # status bar
         bar = ttk.Frame(self.root)
@@ -511,17 +474,16 @@ class App:
                 msg = "Demo mode: no Gemini calls are made."
             elif not self.api_key:
                 msg = "No Gemini API key - open Settings."
-            elif not self.image_model or not self.text_model:
-                msg = "Pick models in Settings (use 'Fetch models')."
+            elif not self.image_model:
+                msg = "Pick an image model in Settings (use 'Fetch models')."
             else:
-                msg = f"Ready  ·  image: {self.image_model}  ·  text: {self.text_model}"
+                msg = f"Ready  ·  Gemini image model: {self.image_model}"
         self.status.config(text=msg)
         has = self.visual is not None
         for btn, need_visual in [(self.send_btn, False), (self.shot_btn, False), (self.change_btn, True),
                                  (self.approve_btn, True), (self.export_btn, True)]:
             btn.state(["disabled"] if self.busy or (need_visual and not has) else ["!disabled"])
-        self.pieces_lbl.config(text=f"Piece list: {len(self.pieces)} pieces (guide names only these)"
-                               if self.pieces else "No piece list: guide describes pieces generically")
+        self._update_send_button()
 
     def _ready(self):
         if self.demo:
@@ -529,8 +491,8 @@ class App:
         if not self.api_key:
             messagebox.showwarning(APP_NAME, "Add your Gemini API key in Settings first.")
             return False
-        if not self.image_model or not self.text_model:
-            messagebox.showwarning(APP_NAME, "Choose an image model and a text model in Settings "
+        if not self.image_model:
+            messagebox.showwarning(APP_NAME, "Choose an image model in Settings "
                                              "('Fetch models' lists the ones your key can use).")
             return False
         return True
@@ -584,6 +546,7 @@ class App:
             prompt, images = AREA_PROMPT.format(desc=desc), [(self.area["image"], self.area["mime"])]
         else:
             prompt, images = CREATE_PROMPT.format(desc=desc), []
+        prompt += QUESTION_NOTE
         self.run_task("Gemini is drawing it", self._img_call(prompt, images), self._set_visual)
 
     def apply_change(self):
@@ -593,7 +556,7 @@ class App:
             return
         if self.visual is None or not self._ready():
             return
-        prompt = CHANGE_PROMPT.format(change=change)
+        prompt = CHANGE_PROMPT.format(change=change) + QUESTION_NOTE
 
         def done(result):
             self._set_visual(result)
@@ -603,39 +566,47 @@ class App:
                       self._img_call(prompt, [(self.visual["image"], self.visual["mime"])]), done)
 
     def _set_visual(self, result):
-        image, mime, _notes = result
+        image, mime, notes = result
         self.visual = {"image": image, "mime": mime}
         self.approved = False
-        self.tabs.select(0)
+        self._set_questions(notes)
         self._draw_visual()
 
+    def _set_questions(self, text):
+        self.questions.config(state="normal")
+        self.questions.delete("1.0", "end")
+        self.questions.insert("1.0", (text or "").strip() or "No questions.")
+        self.questions.config(state="disabled")
+
+    def _desc_changed(self, _event=None):
+        self.desc.edit_modified(False)  # re-arm so the next change fires again
+        self._update_send_button()
+
+    def _update_send_button(self):
+        if self.desc.get("1.0", "end").strip():
+            self.send_btn.config(text="Send to Gemini", style="Accent.TButton", command=self.send)
+        else:
+            self.send_btn.config(text="Gemini", style="TButton", command=self.show_steps)
+
+    def show_steps(self):
+        messagebox.showinfo(APP_NAME + " - steps", STEPS_TEXT)
+
     def approve(self):
-        if self.visual is None or not self._ready():
+        if self.visual is None:
             return
         self.approved = True
         self._draw_visual()
-        if self.pieces:
-            pieces_block = PIECES_WITH_LIST.format(pieces="\n".join(self.pieces))
-            rule = RULE_WITH_LIST
-        else:
-            pieces_block, rule = "", RULE_NO_LIST
-        images = [(self.visual["image"], self.visual["mime"])]
-        if self.area:
-            images.append((self.area["image"], self.area["mime"]))
-        prompt = GUIDE_PROMPT.format(desc=self.desc.get("1.0", "end").strip(), pieces_block=pieces_block,
-                                     piece_rule=rule, area_note=AREA_GUIDE_NOTE if self.area else "")
-        if self.demo:
-            fn = lambda: demo_text(prompt, images)  # noqa: E731
-        else:
-            key, model = self.api_key, self.text_model
-            fn = lambda: gemini.generate_text(key, model, prompt, images)  # noqa: E731
-        self.run_task("Gemini is writing your build guide", fn, self._show_guide)
-
-    def _show_guide(self, text):
-        self.guide = text
-        self.guide_box.delete("1.0", "end")
-        self.guide_box.insert("1.0", text)
-        self.tabs.select(1)
+        folder = os.path.join(os.path.expanduser("~"), "Documents", "PC2 AI Theme Creator",
+                              time.strftime("%Y-%m-%d %H-%M-%S"))
+        try:
+            self._write_images(folder)
+        except OSError as e:
+            messagebox.showerror(APP_NAME, f"Approved, but could not save the images: {e}")
+            return
+        self.refresh_status(f"Approved. Saved to {folder}")
+        messagebox.showinfo(APP_NAME, "Approved.\n\nThe approved image and your area screenshot are saved in:\n"
+                            f"{folder}\n\nBuilding it in Planet Coaster 2 from this app is not done yet: "
+                            "the game has no way for other programs to place pieces.")
 
     # -- drawing ------------------------------------------------------------
     def _fit(self, canvas, data, key):
@@ -758,40 +729,27 @@ class App:
         return "break"
 
     # -- files --------------------------------------------------------------
-    def load_pieces(self):
-        path = filedialog.askopenfilename(title="Load game piece list",
-                                          filetypes=[("Text or CSV", "*.txt *.csv"), ("All files", "*.*")])
-        if not path:
-            return
-        with open(path, encoding="utf-8", errors="replace") as f:
-            names = [line.split(",")[0].strip() for line in f]
-        self.pieces = sorted({n for n in names if n and not n.startswith("#")})
-        self.refresh_status()
-
     @staticmethod
     def _ext(mime):
         return {"image/jpeg": "jpg", "image/webp": "webp"}.get(mime, "png")
+
+    def _write_images(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, f"visual.{self._ext(self.visual['mime'])}"), "wb") as f:
+            f.write(self.visual["image"])
+        if self.area:
+            with open(os.path.join(folder, f"area_before.{self._ext(self.area['mime'])}"), "wb") as f:
+                f.write(self.area["image"])
+        with open(os.path.join(folder, "request.txt"), "w", encoding="utf-8") as f:
+            f.write(self.desc.get("1.0", "end").strip() + "\n")
 
     def export(self):
         if self.visual is None:
             return
         folder = filedialog.askdirectory(title="Export to folder")
-        if not folder:
-            return
-        img_name = f"visual.{self._ext(self.visual['mime'])}"
-        with open(os.path.join(folder, img_name), "wb") as f:
-            f.write(self.visual["image"])
-        before = ""
-        if self.area:
-            area_name = f"area_before.{self._ext(self.area['mime'])}"
-            with open(os.path.join(folder, area_name), "wb") as f:
-                f.write(self.area["image"])
-            before = f"**Before:**\n\n![before]({area_name})\n\n"
-        guide = self.guide_box.get("1.0", "end").strip() or "_No build guide yet - approve the visual first._"
-        with open(os.path.join(folder, "build_guide.md"), "w", encoding="utf-8") as f:
-            f.write(f"# {APP_NAME}\n\n**Request:** {self.desc.get('1.0', 'end').strip()}\n\n"
-                    f"{before}**Visual:**\n\n![visual]({img_name})\n\n{guide}\n")
-        self.refresh_status(f"Exported to {folder}")
+        if folder:
+            self._write_images(folder)
+            self.refresh_status(f"Exported to {folder}")
 
     @staticmethod
     def _pack_img(d):
@@ -806,8 +764,7 @@ class App:
                                             filetypes=[("PC2 theme project", "*.pc2theme")])
         if not path:
             return
-        data = {"request": self.desc.get("1.0", "end").strip(), "guide": self.guide_box.get("1.0", "end").strip(),
-                "approved": self.approved, "pieces": self.pieces,
+        data = {"request": self.desc.get("1.0", "end").strip(), "approved": self.approved,
                 "area": self._pack_img(self.area), "visual": self._pack_img(self.visual)}
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
@@ -827,15 +784,10 @@ class App:
             return
         self.area, self.visual = area, visual
         self.approved = bool(data.get("approved")) and visual is not None
-        self.pieces = data.get("pieces", [])
         self.desc.delete("1.0", "end")
         self.desc.insert("1.0", data.get("request", ""))
-        self.guide = data.get("guide", "")
-        self.guide_box.delete("1.0", "end")
-        self.guide_box.insert("1.0", self.guide)
         self._draw_area()
         self._draw_visual()
-        self.tabs.select(0)
         self.refresh_status(f"Opened {os.path.basename(path)}")
 
     def open_settings(self):
