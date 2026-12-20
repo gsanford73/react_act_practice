@@ -1,7 +1,7 @@
 """Minimal Google Gemini REST client (standard library only).
 
-Model IDs are not hardcoded: call list_models() to get the models your key can
-actually use, so the app keeps working when Google renames or retires models.
+Gemini is only used to create images. Model IDs are not hardcoded: call
+list_models() to get the image models your key can actually use.
 """
 import base64
 import json
@@ -40,7 +40,7 @@ def _request(api_key, method, path, body=None):
 
 
 def list_models(api_key):
-    """Return (image_models, text_models): model IDs that support generateContent."""
+    """Return the image-capable model IDs (those that support generateContent)."""
     names, token = [], None
     while True:
         path = "models?pageSize=1000" + (f"&pageToken={token}" if token else "")
@@ -52,9 +52,7 @@ def list_models(api_key):
         token = data.get("nextPageToken")
         if not token:
             break
-    image = sorted(n for n in names if "image" in n)
-    text = sorted(n for n in names if "image" not in n and "embed" not in n and "tts" not in n)
-    return image, text
+    return sorted(n for n in names if "image" in n)
 
 
 def _parts(response):
@@ -96,16 +94,3 @@ def generate_image(api_key, model, prompt, images=()):
     if image is None:
         raise GeminiError("Gemini answered without an image: " + (" ".join(notes)[:300] or "no details"))
     return image, mime, "\n".join(notes)
-
-
-def generate_text(api_key, model, prompt, images=()):
-    """Text (+ optional images as (bytes, mime) pairs) -> text."""
-    parts = [{"text": prompt}]
-    for data, mime in images:
-        parts.append(_image_part(data, mime))
-    body = {"contents": [{"role": "user", "parts": parts}]}
-    resp = _request(api_key, "POST", f"models/{model}:generateContent", body)
-    text = "\n".join(p["text"] for p in _parts(resp) if "text" in p)
-    if not text.strip():
-        raise GeminiError("Gemini returned no text.")
-    return text

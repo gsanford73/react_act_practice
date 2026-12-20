@@ -1,21 +1,26 @@
 # PC2 AI Theme Creator
 
-A desktop app for designing Planet Coaster 2 builds with Google Gemini. It has two boxes:
+A desktop app for designing Planet Coaster 2 changes with Google Gemini. Gemini is only used to
+create images.
 
 **1. Area to Update or Create**
-- Take a screenshot of the area in your park and click this box to put it there.
-  Leave it empty to start fresh.
-- Type what you want in **What do you want here?** and press **Send to Gemini**.
+- Take a screenshot of the spot in your park and click this box to put it there.
+  Leave it empty to start from scratch.
+- Type what you want in **What do you want here?**
+- The button under it says **Gemini** while that box is empty (it shows the steps) and
+  **Send to Gemini** once you've typed something.
 
 **2. Gemini**
-- Gemini's visual appears here.
-- **Direct change**: type an edit like "remove the lights that are in the visual" and press **Apply change**.
-- **Approve & write build guide**: Gemini writes step-by-step instructions to build it in PC2.
-  With an area screenshot, the guide is written as changes to that area (remove, keep, add).
-- **Export** saves the visual, the before screenshot and `build_guide.md` to a folder.
+- Gemini's image appears here.
+- **Direct change**: type an edit like "remove the lights that are in the visual" and press
+  **Apply change**. Repeat until it's right.
+- **✔ Approve**: saves the approved image, your area screenshot and your request to
+  `Documents/PC2 AI Theme Creator/<date time>/`.
+- **Questions from Gemini**: anything Gemini asks or says back about the image. Answer it with a
+  Direct change.
 
-Planet Coaster 2 has no scripting or modding API, so the app doesn't build in the game for you.
-You follow the guide in the game's editor.
+Building the approved image in Planet Coaster 2 is not done by the app yet: the game has no
+scripting or modding API, so other programs can't place pieces in it.
 
 ## Setup (Windows)
 
@@ -23,12 +28,12 @@ You follow the guide in the game's editor.
 2. `py -m pip install -r requirements.txt`
 3. Get a Gemini API key from Google AI Studio.
 4. `py pc2_ai_theme_creator.py`
-5. Open **Settings**, paste your key, press **Fetch models**, then pick an image model and a text model.
+5. Open **Settings**, paste your key, press **Fetch models**, then pick an image model.
 
 The key can also come from the `GEMINI_API_KEY` environment variable. "Remember key" saves it in
 plain text in `~/.pc2_ai_theme_creator.json`.
 
-**Fetch models** asks Gemini which models your key can use, so no model names are hardcoded.
+**Fetch models** asks Gemini which image models your key can use, so no model names are hardcoded.
 **Demo mode** (in Settings) runs everything with placeholder results and no API calls.
 
 Only one copy of the app runs at a time. Opening it again brings the existing window to the front.
@@ -42,7 +47,7 @@ click back into the game.
 The screenshot is held, shown in a yellow bar, until you left-click a box:
 
 - **Area to Update or Create**: it becomes the area screenshot.
-- **Gemini**: it becomes the visual, so you can edit it directly with **Direct change**.
+- **Gemini**: it becomes the image, so you can edit it directly with **Direct change**.
 
 Clicking anywhere else keeps holding it; Esc or **Discard** throws it away. If you already took a
 screenshot with Win+Shift+S, press Ctrl+Shift+V in the app to hold that one instead.
@@ -52,11 +57,7 @@ switch the game to borderless or windowed mode.
 
 ## File menu
 
-- **Open project / Save project**: a `.pc2theme` file with your request, both images, the guide and
-  the piece list.
-- **Export image + build guide**.
-- **Load game piece list**: a `.txt` or `.csv` file, one piece name per line (first CSV column;
-  `#` lines skipped). When loaded, the guide may only name pieces from this list. Without it, the
-  guide describes pieces by shape, size, material and colour instead of guessing in-game names.
+- **Open project / Save project**: a `.pc2theme` file with your request and both images.
+- **Export images**: the image, the area screenshot and your request, saved to a folder you choose.
 
-Image and guide quality depend on Gemini. Check the guide against what you see in the game.
+Image quality depends on Gemini.
