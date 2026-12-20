@@ -617,6 +617,14 @@ class App:
             messagebox.showinfo(APP_NAME, "Type what you want in 'What do you want here?' first, "
                                           "e.g. 'Remove the lights'.")
             return
+        if not (self.anthropic_key or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                or os.path.isdir(os.path.join(os.path.expanduser("~"), ".config", "anthropic"))):
+            messagebox.showwarning(APP_NAME, "Execute needs an Anthropic API key.\n\n"
+                                   "1. Go to console.anthropic.com > API Keys > Create Key\n"
+                                   "2. Paste it in Settings > Anthropic API key, tick Remember, Save\n\n"
+                                   "(This is separate from your Claude app subscription.)")
+            self.open_settings()
+            return
         try:
             import pc2_executor
         except ImportError as e:

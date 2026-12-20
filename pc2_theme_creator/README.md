@@ -28,8 +28,8 @@ A desktop app for changing your Planet Coaster 2 park.
 3. Get a Gemini API key from Google AI Studio.
 4. `py pc2_ai_theme_creator.py`
 5. Open **Settings**, paste your key, press **Fetch models**, then pick an image model.
-6. For **Execute in PC2**, sign in to Anthropic once: `ant auth login` (Claude Console account),
-   or set the `ANTHROPIC_API_KEY` environment variable, or paste a key in Settings.
+6. For **Execute in PC2**, create a key at console.anthropic.com > API Keys and paste it in
+   Settings > Anthropic API key (tick Remember). Or set `ANTHROPIC_API_KEY`, or run `ant auth login`.
 
 The key can also come from the `GEMINI_API_KEY` environment variable. "Remember key" saves it in
 plain text in `~/.pc2_ai_theme_creator.json`.
