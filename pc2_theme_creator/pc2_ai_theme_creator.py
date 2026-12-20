@@ -27,14 +27,24 @@ APP_NAME = "PC2 AI Theme Creator"
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".pc2_ai_theme_creator.json")
 
 # ---- colours ---------------------------------------------------------------
-BG = "#14121f"
-PANEL = "#1f1c30"
-FIELD = "#2a2640"
-TEXT = "#ecebf5"
-MUTED = "#9a96b8"
-ACCENT = "#ff4fa3"
-ACCENT2 = "#3fd8ff"
-OK = "#4ee39a"
+# Planet Coaster 2 palette
+COASTER_BLUE = "#0057B8"   # primary brand: backgrounds, headers
+SKY_BLUE = "#00A6E6"       # highlights, active states, secondary buttons
+WHITE = "#FFFFFF"          # main text
+TURQUOISE = "#00C2D1"      # approve / done
+SUN_YELLOW = "#FFD100"     # main actions, headings, focal callouts
+CORAL_RED = "#E63946"      # discard / remove
+FLAMINGO = "#E83E8C"       # held-screenshot callout
+# supporting shades
+NAVY = "#002B5C"           # dark text on bright colours and in white boxes
+PANEL_BLUE = "#004A9F"     # panels, a shade darker than COASTER_BLUE
+MUTED = "#CFE3FF"          # secondary text on blue
+
+BG = COASTER_BLUE
+PANEL = PANEL_BLUE
+FIELD = WHITE
+FIELD_TEXT = NAVY
+TEXT = WHITE
 
 # ---- prompts ---------------------------------------------------------------
 VISUAL_PROMPT = """Create a single concept image of a theme-park build designed for the
@@ -123,15 +133,14 @@ def save_config(cfg):
 # ---- demo backend (no API key needed, for trying the UI) -------------------
 def demo_image(prompt, images=()):
     time.sleep(1.0)
-    img = Image.new("RGB", (1024, 640), "#1b1030")
+    img = Image.new("RGB", (1024, 640), SKY_BLUE)
     d = ImageDraw.Draw(img)
-    for i in range(0, 1024, 32):
-        d.line([(512, 300), (i * 2 - 512, 640)], fill="#3a1a5a")
-    d.rectangle([300, 180, 724, 470], fill="#2b2250", outline=ACCENT, width=6)
-    d.rectangle([450, 360, 574, 470], fill="#120c22", outline=ACCENT2, width=4)
-    d.rectangle([330, 200, 694, 260], fill=ACCENT)
-    d.text((340, 520), "DEMO MODE - placeholder image (no Gemini call made)", fill=TEXT)
-    d.text((340, 545), "Add a Gemini API key in Settings for real concept art.", fill=MUTED)
+    d.rectangle([0, 470, 1024, 640], fill="#6fbf4a")
+    d.rectangle([300, 180, 724, 470], fill=COASTER_BLUE, outline=WHITE, width=6)
+    d.rectangle([450, 360, 574, 470], fill=CORAL_RED, outline=WHITE, width=4)
+    d.rectangle([330, 200, 694, 260], fill=SUN_YELLOW)
+    d.text((340, 520), "DEMO MODE - placeholder image (no Gemini call made)", fill=WHITE)
+    d.text((340, 545), "Add a Gemini API key in Settings for real concept art.", fill=NAVY)
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue(), "image/png", "Demo mode."
@@ -250,7 +259,7 @@ class ScreenshotOverlay(tk.Toplevel):
         self.canvas = tk.Canvas(self, width=sw, height=sh, highlightthickness=0, cursor="crosshair")
         self.canvas.pack()
         self.canvas.create_image(0, 0, anchor="nw", image=self._dim)
-        self.canvas.create_rectangle(sw // 2 - 330, 14, sw // 2 + 330, 54, fill=BG, outline=ACCENT2)
+        self.canvas.create_rectangle(sw // 2 - 330, 14, sw // 2 + 330, 54, fill=COASTER_BLUE, outline=SUN_YELLOW, width=2)
         self.canvas.create_text(sw // 2, 34, fill=TEXT, font=("Segoe UI", 12, "bold"),
                                 text="Drag to select an area   ·   Enter = whole screen   ·   Esc = cancel")
         self.start = None
@@ -275,8 +284,8 @@ class ScreenshotOverlay(tk.Toplevel):
         if box[2] - box[0] > 1 and box[3] - box[1] > 1:
             self._bright = ImageTk.PhotoImage(self.view.crop(box))
             self.canvas.create_image(box[0], box[1], anchor="nw", image=self._bright, tags="sel")
-        self.canvas.create_rectangle(*box, outline=ACCENT2, width=2, tags="sel")
-        self.canvas.create_text(box[0] + 4, box[3] + 14, anchor="w", fill=ACCENT2, tags="sel",
+        self.canvas.create_rectangle(*box, outline=SUN_YELLOW, width=2, tags="sel")
+        self.canvas.create_text(box[0] + 4, box[3] + 14, anchor="w", fill=SUN_YELLOW, tags="sel",
                                 text=f"{int((box[2] - box[0]) * self.scale_x)} × "
                                      f"{int((box[3] - box[1]) * self.scale_y)}")
 
@@ -325,7 +334,7 @@ class App:
         self._thumbs = {}
 
         root.title(APP_NAME)
-        root.geometry("1200x780")
+        root.geometry("1200x720")
         root.minsize(980, 640)
         root.configure(bg=BG)
         self._style()
@@ -338,37 +347,45 @@ class App:
         s = ttk.Style(self.root)
         s.theme_use("clam")
         s.configure(".", background=BG, foreground=TEXT, fieldbackground=FIELD,
-                    bordercolor=FIELD, font=("Segoe UI", 10))
+                    bordercolor=PANEL, font=("Segoe UI", 10))
         s.configure("TFrame", background=BG)
         s.configure("Panel.TFrame", background=PANEL)
         s.configure("TLabel", background=BG, foreground=TEXT)
         s.configure("Panel.TLabel", background=PANEL, foreground=TEXT)
         s.configure("Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
-        s.configure("Title.TLabel", background=BG, foreground=ACCENT, font=("Segoe UI", 20, "bold"))
-        s.configure("H.TLabel", background=PANEL, foreground=ACCENT2, font=("Segoe UI", 11, "bold"))
+        s.configure("Title.TLabel", background=BG, foreground=WHITE, font=("Segoe UI", 20, "bold"))
+        s.configure("H.TLabel", background=PANEL, foreground=SUN_YELLOW, font=("Segoe UI", 11, "bold"))
         s.configure("Step.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 10, "bold"))
-        s.configure("StepOn.TLabel", background=BG, foreground=ACCENT, font=("Segoe UI", 10, "bold"))
-        s.configure("StepDone.TLabel", background=BG, foreground=OK, font=("Segoe UI", 10, "bold"))
+        s.configure("StepOn.TLabel", background=BG, foreground=SUN_YELLOW, font=("Segoe UI", 10, "bold"))
+        s.configure("StepDone.TLabel", background=BG, foreground=TURQUOISE, font=("Segoe UI", 10, "bold"))
         s.configure("Panel.TCheckbutton", background=PANEL, foreground=TEXT)
-        s.configure("TButton", background=FIELD, foreground=TEXT, padding=(10, 6), borderwidth=0)
-        s.map("TButton", background=[("disabled", "#24212f"), ("active", "#3a3558")],
-              foreground=[("disabled", "#5d5978")])
-        s.configure("Accent.TButton", background=ACCENT, foreground="#14121f", font=("Segoe UI", 10, "bold"))
-        s.map("Accent.TButton", background=[("disabled", "#4a2a3d"), ("active", "#ff79bb")])
-        s.configure("Ok.TButton", background=OK, foreground="#14121f", font=("Segoe UI", 10, "bold"))
-        s.map("Ok.TButton", background=[("disabled", "#264a39"), ("active", "#7af0b6")])
+        s.map("Panel.TCheckbutton", background=[("active", PANEL)])
+        s.configure("TEntry", fieldbackground=FIELD, foreground=FIELD_TEXT, insertcolor=FIELD_TEXT)
+        s.configure("TButton", background=SKY_BLUE, foreground=NAVY, padding=(10, 6), borderwidth=0,
+                    font=("Segoe UI", 10, "bold"))
+        s.map("TButton", background=[("disabled", "#2f6db8"), ("active", "#33b8eb")],
+              foreground=[("disabled", "#8fb4e0")])
+        s.configure("Accent.TButton", background=SUN_YELLOW, foreground=NAVY)
+        s.map("Accent.TButton", background=[("disabled", "#7f7a3a"), ("active", "#ffdd40")])
+        s.configure("Ok.TButton", background=TURQUOISE, foreground=NAVY)
+        s.map("Ok.TButton", background=[("disabled", "#2a7f9a"), ("active", "#33d0dc")])
+        s.configure("Danger.TButton", background=CORAL_RED, foreground=WHITE, padding=(8, 4))
+        s.map("Danger.TButton", background=[("active", "#ec5f6a")])
         s.configure("TNotebook", background=BG, borderwidth=0)
-        s.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6))
-        s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", TEXT)])
-        s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL)
-        s.configure("TCombobox", fieldbackground=FIELD, background=FIELD, foreground=TEXT, arrowcolor=TEXT)
-        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", TEXT)],
-              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", TEXT)])
+        s.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6),
+                    font=("Segoe UI", 10, "bold"))
+        s.map("TNotebook.Tab", background=[("selected", SKY_BLUE)], foreground=[("selected", NAVY)])
+        s.configure("Horizontal.TProgressbar", background=SUN_YELLOW, troughcolor=PANEL)
+        s.configure("TCombobox", fieldbackground=FIELD, background=SKY_BLUE, foreground=FIELD_TEXT,
+                    arrowcolor=NAVY)
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FIELD_TEXT)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FIELD_TEXT)])
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
-        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.foreground", FIELD_TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", SKY_BLUE)
 
     def _text(self, parent, height):
-        return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=TEXT, insertbackground=TEXT,
+        return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=FIELD_TEXT, insertbackground=FIELD_TEXT,
                        relief="flat", padx=8, pady=6, font=("Segoe UI", 10))
 
     def _build(self):
@@ -398,15 +415,15 @@ class App:
                 ttk.Label(steps, text="  ›  ", style="Step.TLabel").pack(side="left")
 
         # banner shown while a screenshot is waiting to be placed
-        self.hold_bar = tk.Frame(self.root, bg=ACCENT2)
-        self.hold_thumb = tk.Label(self.hold_bar, bg=ACCENT2)
+        self.hold_bar = tk.Frame(self.root, bg=FLAMINGO)
+        self.hold_thumb = tk.Label(self.hold_bar, bg=FLAMINGO)
         self.hold_thumb.pack(side="left", padx=8, pady=4)
-        self.hold_text = tk.Label(self.hold_bar, bg=ACCENT2, fg=BG, font=("Segoe UI", 10, "bold"),
+        self.hold_text = tk.Label(self.hold_bar, bg=FLAMINGO, fg=WHITE, font=("Segoe UI", 10, "bold"),
                                   text="Screenshot held. Left-click the Describe box, the Refine box "
                                        "or the Visual area to place it.   Esc = discard")
         self.hold_text.pack(side="left")
-        tk.Button(self.hold_bar, text="Discard", command=self.discard_held, relief="flat",
-                  bg=BG, fg=TEXT, activebackground=FIELD, activeforeground=TEXT).pack(side="right", padx=8)
+        ttk.Button(self.hold_bar, text="Discard", style="Danger.TButton",
+                   command=self.discard_held).pack(side="right", padx=8, pady=4)
 
         body = ttk.Frame(self.root)
         body.pack(fill="both", expand=True, padx=14)
@@ -421,7 +438,7 @@ class App:
 
         ttk.Label(inner, text="Describe your theme", style="H.TLabel").pack(anchor="w")
         ttk.Label(inner, text="What, where, mood, colours, era, size...", style="Muted.TLabel").pack(anchor="w")
-        self.desc = self._text(inner, 5)
+        self.desc = self._text(inner, 4)
         self.desc.pack(fill="x", pady=(4, 2))
         self.desc_att = self._attachment_row(inner, "desc")
         self.gen_btn = ttk.Button(inner, text="Generate visual", style="Accent.TButton", command=self.generate)
@@ -429,24 +446,25 @@ class App:
 
         ttk.Label(inner, text="Refine", style="H.TLabel").pack(anchor="w", pady=(14, 0))
         ttk.Label(inner, text="Tell Gemini what to change in the current visual", style="Muted.TLabel").pack(anchor="w")
-        self.feedback = self._text(inner, 3)
+        self.feedback = self._text(inner, 2)
         self.feedback.pack(fill="x", pady=(4, 2))
         self.refine_att = self._attachment_row(inner, "refine")
         self.refine_btn = ttk.Button(inner, text="Refine current visual", command=self.refine)
         self.refine_btn.pack(fill="x")
 
+        # packed from the bottom first so they stay visible; the versions list takes what's left
+        self.pieces_lbl = ttk.Label(inner, text="", style="Muted.TLabel", wraplength=350)
+        self.pieces_lbl.pack(side="bottom", anchor="w", pady=(6, 0))
+        self.approve_btn = ttk.Button(inner, text="Approve visual & write build guide",
+                                      style="Ok.TButton", command=self.approve)
+        self.approve_btn.pack(side="bottom", fill="x", pady=(10, 0))
+
         ttk.Label(inner, text="Versions", style="H.TLabel").pack(anchor="w", pady=(14, 4))
-        self.version_list = tk.Listbox(inner, height=3, bg=FIELD, fg=TEXT, relief="flat",
-                                       selectbackground=ACCENT, selectforeground=BG, activestyle="none",
+        self.version_list = tk.Listbox(inner, height=3, bg=FIELD, fg=FIELD_TEXT, relief="flat",
+                                       selectbackground=SKY_BLUE, selectforeground=NAVY, activestyle="none",
                                        highlightthickness=0)
         self.version_list.pack(fill="both", expand=True)
         self.version_list.bind("<<ListboxSelect>>", self._pick_version)
-
-        self.approve_btn = ttk.Button(inner, text="Approve visual & write build guide",
-                                      style="Ok.TButton", command=self.approve)
-        self.approve_btn.pack(fill="x", pady=(10, 0))
-        self.pieces_lbl = ttk.Label(inner, text="", style="Muted.TLabel", wraplength=350)
-        self.pieces_lbl.pack(anchor="w", pady=(8, 0))
 
         # right column
         right = ttk.Frame(body)
@@ -464,8 +482,8 @@ class App:
         self.root.bind("<Control-Shift-V>", lambda e: self.paste_clipboard_image())
         self.tabs.add(vis, text="Visual")
         g = ttk.Frame(self.tabs, style="Panel.TFrame")
-        self.guide_box = scrolledtext.ScrolledText(g, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
-                                                   insertbackground=TEXT, padx=12, pady=10,
+        self.guide_box = scrolledtext.ScrolledText(g, wrap="word", bg=FIELD, fg=FIELD_TEXT, relief="flat",
+                                                   insertbackground=FIELD_TEXT, padx=12, pady=10,
                                                    font=("Consolas", 10))
         self.guide_box.pack(fill="both", expand=True)
         self.tabs.add(g, text="Build guide")
@@ -501,11 +519,9 @@ class App:
         self.approve_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
         self.export_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
         if self.pieces:
-            self.pieces_lbl.config(text=f"Game piece list loaded: {len(self.pieces)} pieces. "
-                                        "The guide will only name pieces from this list.")
+            self.pieces_lbl.config(text=f"Piece list: {len(self.pieces)} pieces (guide names only these)")
         else:
-            self.pieces_lbl.config(text="No game piece list loaded: the guide will describe pieces "
-                                        "generically instead of guessing in-game names.")
+            self.pieces_lbl.config(text="No piece list: guide describes pieces generically")
         step = 0
         if self.versions:
             step = 2
@@ -610,7 +626,7 @@ class App:
         self.hold_thumb.config(image=self._thumbs["held"])
         self.hold_bar.pack(fill="x", padx=14, pady=(0, 8), before=self.body)
         for w in self.drop_targets:
-            w.config(highlightthickness=2, highlightbackground=ACCENT2, highlightcolor=ACCENT2,
+            w.config(highlightthickness=3, highlightbackground=FLAMINGO, highlightcolor=FLAMINGO,
                      cursor="hand2")
         self.refresh_status(f"Screenshot held ({pil_image.width}×{pil_image.height}). "
                             "Click a box to place it.")
@@ -658,7 +674,7 @@ class App:
         row.thumb.pack(side="left")
         row.label = ttk.Label(row, text="", style="Muted.TLabel")
         row.label.pack(side="left", padx=6)
-        row.remove = ttk.Button(row, text="✕", command=lambda: self._remove_attachment(which))
+        row.remove = ttk.Button(row, text="✕", style="Danger.TButton", command=lambda: self._remove_attachment(which))
         self.root.after(0, lambda: self._refresh_attachment(which))
         return row
 
@@ -749,8 +765,8 @@ class App:
         self._photo = ImageTk.PhotoImage(img)
         self.canvas.create_image(w // 2, h // 2, image=self._photo)
         if self.approved == self.current:
-            self.canvas.create_text(20, 20, anchor="nw", text="✔ APPROVED", fill=OK,
-                                    font=("Segoe UI", 14, "bold"))
+            self.canvas.create_rectangle(14, 14, 168, 50, fill=TURQUOISE, outline="")
+            self.canvas.create_text(91, 32, text="✔ APPROVED", fill=NAVY, font=("Segoe UI", 14, "bold"))
 
     def approve(self):
         if self.current is None or not self._ready():
