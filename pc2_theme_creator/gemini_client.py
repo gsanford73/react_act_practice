@@ -75,11 +75,11 @@ def _image_part(image_bytes, mime):
     return {"inlineData": {"mimeType": mime, "data": base64.b64encode(image_bytes).decode()}}
 
 
-def generate_image(api_key, model, prompt, ref_image=None, ref_mime="image/png"):
-    """Text (+ optional reference image) -> (image_bytes, mime_type, text_notes)."""
+def generate_image(api_key, model, prompt, images=()):
+    """Text (+ optional reference images as (bytes, mime) pairs) -> (image_bytes, mime_type, text_notes)."""
     parts = [{"text": prompt}]
-    if ref_image:
-        parts.append(_image_part(ref_image, ref_mime))
+    for data, mime in images:
+        parts.append(_image_part(data, mime))
     body = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
@@ -98,10 +98,11 @@ def generate_image(api_key, model, prompt, ref_image=None, ref_mime="image/png")
     return image, mime, "\n".join(notes)
 
 
-def generate_text(api_key, model, prompt, image=None, mime="image/png"):
+def generate_text(api_key, model, prompt, images=()):
+    """Text (+ optional images as (bytes, mime) pairs) -> text."""
     parts = [{"text": prompt}]
-    if image:
-        parts.append(_image_part(image, mime))
+    for data, mime in images:
+        parts.append(_image_part(data, mime))
     body = {"contents": [{"role": "user", "parts": parts}]}
     resp = _request(api_key, "POST", f"models/{model}:generateContent", body)
     text = "\n".join(p["text"] for p in _parts(resp) if "text" in p)

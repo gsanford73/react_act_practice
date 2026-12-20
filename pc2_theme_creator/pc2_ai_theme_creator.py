@@ -1,12 +1,13 @@
 """PC2 AI Theme Creator
 
-Describe a theme -> Google Gemini draws a concept visual -> refine until you
-approve it -> Gemini writes a step-by-step build guide you follow in
-Planet Coaster 2.
+Box 1: screenshot the park area and say what you want.
+Box 2: Gemini draws it, you make direct changes, approve it, and Gemini writes
+a step-by-step build guide you follow in Planet Coaster 2.
 
 Run:  python pc2_ai_theme_creator.py
 Needs: Python 3.9+ with tkinter, and Pillow  (pip install -r requirements.txt)
 """
+import base64
 import io
 import json
 import os
@@ -18,7 +19,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageEnhance, ImageGrab, ImageTk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gemini_client as gemini  # noqa: E402
@@ -27,43 +28,65 @@ APP_NAME = "PC2 AI Theme Creator"
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".pc2_ai_theme_creator.json")
 
 # ---- colours ---------------------------------------------------------------
-BG = "#14121f"
-PANEL = "#1f1c30"
-FIELD = "#2a2640"
-TEXT = "#ecebf5"
-MUTED = "#9a96b8"
-ACCENT = "#ff4fa3"
-ACCENT2 = "#3fd8ff"
-OK = "#4ee39a"
+# Planet Coaster 2 palette
+COASTER_BLUE = "#0057B8"   # primary brand: backgrounds, headers
+SKY_BLUE = "#00A6E6"       # highlights, active states, secondary buttons
+WHITE = "#FFFFFF"          # main text
+TURQUOISE = "#00C2D1"      # approve / done
+SUN_YELLOW = "#FFD100"     # main actions, headings, held-screenshot callout
+CORAL_RED = "#E63946"      # discard / remove
+# supporting shades
+NAVY = "#002B5C"           # dark text on bright colours and in white boxes
+PANEL_BLUE = "#004A9F"     # panels, a shade darker than COASTER_BLUE
+MUTED = "#CFE3FF"          # secondary text on blue
+
+BG = COASTER_BLUE
+PANEL = PANEL_BLUE
+FIELD = WHITE
+FIELD_TEXT = NAVY
+TEXT = WHITE
 
 # ---- prompts ---------------------------------------------------------------
-VISUAL_PROMPT = """Create a single concept image of a theme-park build designed for the
-video game Planet Coaster 2.
+CREATE_PROMPT = """Create a single image of a theme-park build for the video game
+Planet Coaster 2.
 
-Theme description from the player:
+What the player wants:
 {desc}
 
 Requirements:
-- Show the build from an elevated three-quarter view, like an in-game screenshot,
+- Show it from an elevated three-quarter view, like an in-game screenshot,
   with guests and paths around it for scale.
-- Make it buildable: clear structure, distinct facade, signage area, lighting,
-  and a believable footprint on flat ground.
-- No text, captions, watermarks or UI overlays in the image."""
+- Make it buildable in Planet Coaster 2: believable structures, paths,
+  lighting and scale on flat ground.
+- No text, captions, watermarks or game UI in the image."""
 
-REFINE_PROMPT = """Here is the current concept image for a Planet Coaster 2 build.
-Original theme description:
+AREA_PROMPT = """The attached screenshot shows an area of the player's park in the video game
+Planet Coaster 2. Create a single image of this same area after this change:
 {desc}
 
-Change it according to this feedback, keeping everything else the same:
-{feedback}
+Requirements:
+- Keep the same camera angle, terrain and everything the request does not mention.
+- Make the result buildable in Planet Coaster 2: believable structures, paths,
+  lighting and scale.
+- No text, captions, watermarks or game UI in the image."""
 
-No text, captions, watermarks or UI overlays in the image."""
+CHANGE_PROMPT = """Edit the attached image (a Planet Coaster 2 park visual). Make only this change
+and keep everything else exactly the same:
+{change}
 
-GUIDE_PROMPT = """You are helping a Planet Coaster 2 player recreate the attached approved
-concept image in the game's build mode.
+No text, captions, watermarks or game UI in the image."""
 
-Theme description:
+AREA_GUIDE_NOTE = """The second attached image is a screenshot of the area as it is now in the
+player's park. Write the guide as changes to that existing area: what to remove,
+what to keep and what to add."""
+
+GUIDE_PROMPT = """You are helping a Planet Coaster 2 player build the first attached image
+(their approved visual) in the game's build mode.
+
+What the player asked for:
 {desc}
+
+{area_note}
 
 {pieces_block}
 
@@ -111,23 +134,22 @@ def save_config(cfg):
 
 
 # ---- demo backend (no API key needed, for trying the UI) -------------------
-def demo_image(prompt, ref_image=None):
+def demo_image(prompt, images=()):
     time.sleep(1.0)
-    img = Image.new("RGB", (1024, 640), "#1b1030")
+    img = Image.new("RGB", (1024, 640), SKY_BLUE)
     d = ImageDraw.Draw(img)
-    for i in range(0, 1024, 32):
-        d.line([(512, 300), (i * 2 - 512, 640)], fill="#3a1a5a")
-    d.rectangle([300, 180, 724, 470], fill="#2b2250", outline=ACCENT, width=6)
-    d.rectangle([450, 360, 574, 470], fill="#120c22", outline=ACCENT2, width=4)
-    d.rectangle([330, 200, 694, 260], fill=ACCENT)
-    d.text((340, 520), "DEMO MODE - placeholder image (no Gemini call made)", fill=TEXT)
-    d.text((340, 545), "Add a Gemini API key in Settings for real concept art.", fill=MUTED)
+    d.rectangle([0, 470, 1024, 640], fill="#6fbf4a")
+    d.rectangle([300, 180, 724, 470], fill=COASTER_BLUE, outline=WHITE, width=6)
+    d.rectangle([450, 360, 574, 470], fill=CORAL_RED, outline=WHITE, width=4)
+    d.rectangle([330, 200, 694, 260], fill=SUN_YELLOW)
+    d.text((340, 520), "DEMO MODE - placeholder image (no Gemini call made)", fill=WHITE)
+    d.text((340, 545), "Add a Gemini API key in Settings for real concept art.", fill=NAVY)
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue(), "image/png", "Demo mode."
 
 
-def demo_text(prompt, image=None):
+def demo_text(prompt, images=()):
     time.sleep(1.0)
     return ("# Demo build guide\n\nThis is placeholder text from demo mode. Turn demo mode off "
             "in Settings and add your Gemini API key to get a real guide.\n")
@@ -221,10 +243,76 @@ class SettingsDialog(tk.Toplevel):
         self.destroy()
 
 
+# ---- screenshot area picker -------------------------------------------------
+class ScreenshotOverlay(tk.Toplevel):
+    """Full-screen picture of the screen; drag a box to choose the area to keep."""
+
+    def __init__(self, app, shot):
+        super().__init__(app.root)
+        self.app, self.shot = app, shot
+        self.overrideredirect(True)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        self.geometry(f"{sw}x{sh}+0+0")
+        self.attributes("-topmost", True)
+        # Windows display scaling: the screenshot is in real pixels, the window in scaled units
+        self.scale_x, self.scale_y = shot.width / sw, shot.height / sh
+        view = shot.resize((sw, sh)) if (shot.width, shot.height) != (sw, sh) else shot
+        self.view = view
+        self._dim = ImageTk.PhotoImage(ImageEnhance.Brightness(view).enhance(0.45))
+        self.canvas = tk.Canvas(self, width=sw, height=sh, highlightthickness=0, cursor="crosshair")
+        self.canvas.pack()
+        self.canvas.create_image(0, 0, anchor="nw", image=self._dim)
+        self.canvas.create_rectangle(sw // 2 - 330, 14, sw // 2 + 330, 54, fill=COASTER_BLUE, outline=SUN_YELLOW, width=2)
+        self.canvas.create_text(sw // 2, 34, fill=TEXT, font=("Segoe UI", 12, "bold"),
+                                text="Drag to select an area   ·   Enter = whole screen   ·   Esc = cancel")
+        self.start = None
+        self._bright = None
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Escape>", lambda e: self._finish(None))
+        self.bind("<Return>", lambda e: self._finish(self.shot))
+        self.focus_force()
+        self.grab_set()
+
+    def _press(self, e):
+        self.start = (e.x, e.y)
+
+    def _drag(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        box = (min(x0, e.x), min(y0, e.y), max(x0, e.x), max(y0, e.y))
+        self.canvas.delete("sel")
+        if box[2] - box[0] > 1 and box[3] - box[1] > 1:
+            self._bright = ImageTk.PhotoImage(self.view.crop(box))
+            self.canvas.create_image(box[0], box[1], anchor="nw", image=self._bright, tags="sel")
+        self.canvas.create_rectangle(*box, outline=SUN_YELLOW, width=2, tags="sel")
+        self.canvas.create_text(box[0] + 4, box[3] + 14, anchor="w", fill=SUN_YELLOW, tags="sel",
+                                text=f"{int((box[2] - box[0]) * self.scale_x)} × "
+                                     f"{int((box[3] - box[1]) * self.scale_y)}")
+
+    def _release(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        self.start = None
+        left, top, right, bottom = min(x0, e.x), min(y0, e.y), max(x0, e.x), max(y0, e.y)
+        if right - left < 8 or bottom - top < 8:
+            self.canvas.delete("sel")  # too small - treat as a stray click, try again
+            return
+        box = (int(left * self.scale_x), int(top * self.scale_y),
+               int(right * self.scale_x), int(bottom * self.scale_y))
+        self._finish(self.shot.crop(box))
+
+    def _finish(self, image):
+        self.grab_release()
+        self.destroy()
+        self.app._overlay_done(image)
+
+
 # ---- main window -----------------------------------------------------------
 class App:
-    STEPS = ["1 Describe", "2 Visualize", "3 Approve", "4 Build guide"]
-
     def __init__(self, root):
         self.root = root
         self.cfg = load_config()
@@ -234,19 +322,21 @@ class App:
         self.image_models, self.text_models = [], []
         self.demo = self.cfg.get("demo", False)
         self.pieces = []
-        self.versions = []  # dicts: image, mime, prompt, notes
-        self.current = None
-        self.approved = None
+        self.area = None      # screenshot of the park area: {"image": bytes, "mime": str}
+        self.visual = None    # Gemini's current visual: {"image": bytes, "mime": str}
+        self.approved = False
         self.guide = ""
+        self.held = None      # screenshot waiting to be placed
         self.busy = False
         self.jobs = queue.Queue()
-        self._photo = None
+        self._photos = {}
 
         root.title(APP_NAME)
-        root.geometry("1200x780")
-        root.minsize(980, 640)
+        root.geometry("1200x720")
+        root.minsize(960, 600)
         root.configure(bg=BG)
         self._style()
+        self._menu()
         self._build()
         self.refresh_status()
         root.after(100, self._poll)
@@ -256,117 +346,163 @@ class App:
         s = ttk.Style(self.root)
         s.theme_use("clam")
         s.configure(".", background=BG, foreground=TEXT, fieldbackground=FIELD,
-                    bordercolor=FIELD, font=("Segoe UI", 10))
+                    bordercolor=PANEL, font=("Segoe UI", 10))
         s.configure("TFrame", background=BG)
         s.configure("Panel.TFrame", background=PANEL)
         s.configure("TLabel", background=BG, foreground=TEXT)
         s.configure("Panel.TLabel", background=PANEL, foreground=TEXT)
         s.configure("Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
-        s.configure("Title.TLabel", background=BG, foreground=ACCENT, font=("Segoe UI", 20, "bold"))
-        s.configure("H.TLabel", background=PANEL, foreground=ACCENT2, font=("Segoe UI", 11, "bold"))
-        s.configure("Step.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 10, "bold"))
-        s.configure("StepOn.TLabel", background=BG, foreground=ACCENT, font=("Segoe UI", 10, "bold"))
-        s.configure("StepDone.TLabel", background=BG, foreground=OK, font=("Segoe UI", 10, "bold"))
+        s.configure("Title.TLabel", background=BG, foreground=WHITE, font=("Segoe UI", 20, "bold"))
+        s.configure("H.TLabel", background=PANEL, foreground=SUN_YELLOW, font=("Segoe UI", 11, "bold"))
         s.configure("Panel.TCheckbutton", background=PANEL, foreground=TEXT)
-        s.configure("TButton", background=FIELD, foreground=TEXT, padding=(10, 6), borderwidth=0)
-        s.map("TButton", background=[("disabled", "#24212f"), ("active", "#3a3558")],
-              foreground=[("disabled", "#5d5978")])
-        s.configure("Accent.TButton", background=ACCENT, foreground="#14121f", font=("Segoe UI", 10, "bold"))
-        s.map("Accent.TButton", background=[("disabled", "#4a2a3d"), ("active", "#ff79bb")])
-        s.configure("Ok.TButton", background=OK, foreground="#14121f", font=("Segoe UI", 10, "bold"))
-        s.map("Ok.TButton", background=[("disabled", "#264a39"), ("active", "#7af0b6")])
+        s.map("Panel.TCheckbutton", background=[("active", PANEL)])
+        s.configure("TEntry", fieldbackground=FIELD, foreground=FIELD_TEXT, insertcolor=FIELD_TEXT)
+        s.configure("TButton", background=SKY_BLUE, foreground=NAVY, padding=(10, 6), borderwidth=0,
+                    font=("Segoe UI", 10, "bold"))
+        s.map("TButton", background=[("disabled", "#2f6db8"), ("active", "#33b8eb")],
+              foreground=[("disabled", "#8fb4e0")])
+        s.configure("Accent.TButton", background=SUN_YELLOW, foreground=NAVY)
+        s.map("Accent.TButton", background=[("disabled", "#7f7a3a"), ("active", "#ffdd40")])
+        s.configure("Ok.TButton", background=TURQUOISE, foreground=NAVY)
+        s.map("Ok.TButton", background=[("disabled", "#2a7f9a"), ("active", "#33d0dc")])
+        s.configure("Danger.TButton", background=CORAL_RED, foreground=WHITE, padding=(8, 4))
+        s.map("Danger.TButton", background=[("active", "#ec5f6a")])
         s.configure("TNotebook", background=BG, borderwidth=0)
-        s.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6))
-        s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", TEXT)])
-        s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL)
+        s.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6),
+                    font=("Segoe UI", 10, "bold"))
+        s.map("TNotebook.Tab", background=[("selected", SKY_BLUE)], foreground=[("selected", NAVY)])
+        s.configure("Horizontal.TProgressbar", background=SUN_YELLOW, troughcolor=PANEL)
+        s.configure("TCombobox", fieldbackground=FIELD, background=SKY_BLUE, foreground=FIELD_TEXT,
+                    arrowcolor=NAVY)
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FIELD_TEXT)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FIELD_TEXT)])
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", FIELD_TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", SKY_BLUE)
 
     def _text(self, parent, height):
-        return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=TEXT, insertbackground=TEXT,
+        return tk.Text(parent, height=height, wrap="word", bg=FIELD, fg=FIELD_TEXT, insertbackground=FIELD_TEXT,
                        relief="flat", padx=8, pady=6, font=("Segoe UI", 10))
+
+    def _panel(self, parent):
+        return tk.Frame(parent, bg=PANEL, highlightthickness=3, highlightbackground=PANEL,
+                        highlightcolor=PANEL)
+
+    def _menu(self):
+        bar = tk.Menu(self.root)
+        file = tk.Menu(bar, tearoff=False)
+        file.add_command(label="Open project...", command=self.open_project)
+        file.add_command(label="Save project...", command=self.save_project)
+        file.add_separator()
+        file.add_command(label="Export image + build guide...", command=self.export)
+        file.add_command(label="Load game piece list...", command=self.load_pieces)
+        file.add_separator()
+        file.add_command(label="Settings...", command=self.open_settings)
+        file.add_command(label="Exit", command=self.root.destroy)
+        bar.add_cascade(label="File", menu=file)
+        self.root.config(menu=bar)
 
     def _build(self):
         top = ttk.Frame(self.root)
-        top.pack(fill="x", padx=14, pady=(12, 4))
+        top.pack(fill="x", padx=14, pady=(10, 8))
         ttk.Label(top, text=APP_NAME, style="Title.TLabel").pack(side="left")
-        for label, cmd in [("Settings", self.open_settings), ("Open project", self.open_project),
-                           ("Save project", self.save_project), ("Load game piece list", self.load_pieces)]:
-            ttk.Button(top, text=label, command=cmd).pack(side="right", padx=3)
+        ttk.Button(top, text="Settings", command=self.open_settings).pack(side="right", padx=3)
+        self.delay = ttk.Combobox(top, width=7, state="readonly", values=["no delay", "3 s", "5 s", "10 s"])
+        self.delay.set("no delay")
+        self.delay.pack(side="right", padx=(3, 12))
+        ttk.Label(top, text="delay", foreground=MUTED).pack(side="right")
+        self.shot_btn = ttk.Button(top, text="📷 Take screenshot", style="Accent.TButton",
+                                   command=self.take_screenshot)
+        self.shot_btn.pack(side="right", padx=3)
 
-        steps = ttk.Frame(self.root)
-        steps.pack(fill="x", padx=16, pady=(0, 8))
-        self.step_labels = []
-        for i, name in enumerate(self.STEPS):
-            lbl = ttk.Label(steps, text=name, style="Step.TLabel")
-            lbl.pack(side="left")
-            self.step_labels.append(lbl)
-            if i < len(self.STEPS) - 1:
-                ttk.Label(steps, text="  ›  ", style="Step.TLabel").pack(side="left")
+        # banner shown while a screenshot is waiting to be placed
+        self.hold_bar = tk.Frame(self.root, bg=SUN_YELLOW)
+        self.hold_thumb = tk.Label(self.hold_bar, bg=SUN_YELLOW)
+        self.hold_thumb.pack(side="left", padx=8, pady=4)
+        tk.Label(self.hold_bar, bg=SUN_YELLOW, fg=NAVY, font=("Segoe UI", 10, "bold"),
+                 text="Screenshot held. Left-click a box to put it there.   Esc = discard").pack(side="left")
+        ttk.Button(self.hold_bar, text="Discard", style="Danger.TButton",
+                   command=self.discard_held).pack(side="right", padx=8, pady=4)
 
         body = ttk.Frame(self.root)
         body.pack(fill="both", expand=True, padx=14)
+        self.body = body
+        body.columnconfigure(0, weight=2, uniform="col")
+        body.columnconfigure(1, weight=3, uniform="col")
+        body.rowconfigure(0, weight=1)
 
-        # left column
-        left = ttk.Frame(body, style="Panel.TFrame", width=380)
-        left.pack(side="left", fill="y", padx=(0, 10))
-        left.pack_propagate(False)
-        inner = ttk.Frame(left, style="Panel.TFrame")
+        # box 1: area to update or create
+        self.left = self._panel(body)
+        self.left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        inner = tk.Frame(self.left, bg=PANEL)
         inner.pack(fill="both", expand=True, padx=12, pady=10)
+        ttk.Label(inner, text="Area to Update or Create", style="H.TLabel").pack(anchor="w")
+        ttk.Label(inner, text="Screenshot the area in your park (leave it empty to start fresh)",
+                  style="Muted.TLabel").pack(anchor="w")
+        bottom = tk.Frame(inner, bg=PANEL)
+        bottom.pack(side="bottom", fill="x")
+        ttk.Label(bottom, text="What do you want here?", style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
+        self.desc = self._text(bottom, 4)
+        self.desc.pack(fill="x")
+        self.send_btn = ttk.Button(bottom, text="Send to Gemini", style="Accent.TButton", command=self.send)
+        self.send_btn.pack(fill="x", pady=(8, 0))
+        self.pieces_lbl = ttk.Label(bottom, text="", style="Muted.TLabel")
+        self.pieces_lbl.pack(anchor="w", pady=(6, 0))
+        self.area_canvas = tk.Canvas(inner, bg=FIELD_TEXT, highlightthickness=0, width=200, height=120)
+        self.area_canvas.pack(fill="both", expand=True, pady=(6, 0))
+        self.area_canvas.bind("<Configure>", lambda e: self._draw_area())
+        self.area_remove = ttk.Button(self.area_canvas, text="✕ Remove", style="Danger.TButton",
+                                      command=self.remove_area)
 
-        ttk.Label(inner, text="Describe your theme", style="H.TLabel").pack(anchor="w")
-        ttk.Label(inner, text="What, where, mood, colours, era, size...", style="Muted.TLabel").pack(anchor="w")
-        self.desc = self._text(inner, 7)
-        self.desc.pack(fill="x", pady=(4, 6))
-        self.gen_btn = ttk.Button(inner, text="Generate visual", style="Accent.TButton", command=self.generate)
-        self.gen_btn.pack(fill="x")
-
-        ttk.Label(inner, text="Refine", style="H.TLabel").pack(anchor="w", pady=(14, 0))
-        ttk.Label(inner, text="Tell Gemini what to change in the current visual", style="Muted.TLabel").pack(anchor="w")
-        self.feedback = self._text(inner, 3)
-        self.feedback.pack(fill="x", pady=(4, 6))
-        self.refine_btn = ttk.Button(inner, text="Refine current visual", command=self.refine)
-        self.refine_btn.pack(fill="x")
-
-        ttk.Label(inner, text="Versions", style="H.TLabel").pack(anchor="w", pady=(14, 4))
-        self.version_list = tk.Listbox(inner, height=6, bg=FIELD, fg=TEXT, relief="flat",
-                                       selectbackground=ACCENT, selectforeground=BG, activestyle="none",
-                                       highlightthickness=0)
-        self.version_list.pack(fill="both", expand=True)
-        self.version_list.bind("<<ListboxSelect>>", self._pick_version)
-
-        self.approve_btn = ttk.Button(inner, text="Approve visual & write build guide",
-                                      style="Ok.TButton", command=self.approve)
-        self.approve_btn.pack(fill="x", pady=(10, 0))
-        self.pieces_lbl = ttk.Label(inner, text="", style="Muted.TLabel", wraplength=350)
-        self.pieces_lbl.pack(anchor="w", pady=(8, 0))
-
-        # right column
-        right = ttk.Frame(body)
-        right.pack(side="left", fill="both", expand=True)
-        self.tabs = ttk.Notebook(right)
-        self.tabs.pack(fill="both", expand=True)
-        vis = ttk.Frame(self.tabs, style="Panel.TFrame")
-        self.canvas = tk.Canvas(vis, bg=PANEL, highlightthickness=0)
+        # box 2: Gemini
+        self.right = self._panel(body)
+        self.right.grid(row=0, column=1, sticky="nsew")
+        rin = tk.Frame(self.right, bg=PANEL)
+        rin.pack(fill="both", expand=True, padx=12, pady=10)
+        ttk.Label(rin, text="Gemini", style="H.TLabel").pack(anchor="w")
+        rbottom = tk.Frame(rin, bg=PANEL)
+        rbottom.pack(side="bottom", fill="x")
+        ttk.Label(rbottom, text="Direct change (e.g. remove the lights that are in the visual)",
+                  style="Panel.TLabel").pack(anchor="w", pady=(8, 2))
+        row = tk.Frame(rbottom, bg=PANEL)
+        row.pack(fill="x")
+        self.change = self._text(row, 2)
+        self.change.pack(side="left", fill="x", expand=True)
+        self.change_btn = ttk.Button(row, text="Apply change", command=self.apply_change)
+        self.change_btn.pack(side="left", fill="y", padx=(8, 0))
+        row2 = tk.Frame(rbottom, bg=PANEL)
+        row2.pack(fill="x", pady=(8, 0))
+        self.approve_btn = ttk.Button(row2, text="Approve & write build guide", style="Ok.TButton",
+                                      command=self.approve)
+        self.approve_btn.pack(side="left", fill="x", expand=True)
+        self.export_btn = ttk.Button(row2, text="Export", command=self.export)
+        self.export_btn.pack(side="left", padx=(8, 0))
+        self.tabs = ttk.Notebook(rin)
+        self.tabs.pack(fill="both", expand=True, pady=(6, 0))
+        vis = tk.Frame(self.tabs, bg=PANEL)
+        self.canvas = tk.Canvas(vis, bg=PANEL, highlightthickness=0, width=300, height=120)
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", lambda e: self._show_image())
+        self.canvas.bind("<Configure>", lambda e: self._draw_visual())
         self.tabs.add(vis, text="Visual")
-        g = ttk.Frame(self.tabs, style="Panel.TFrame")
-        self.guide_box = scrolledtext.ScrolledText(g, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
-                                                   insertbackground=TEXT, padx=12, pady=10,
+        g = tk.Frame(self.tabs, bg=PANEL)
+        self.guide_box = scrolledtext.ScrolledText(g, wrap="word", height=6, width=40, bg=FIELD, fg=FIELD_TEXT, relief="flat",
+                                                   insertbackground=FIELD_TEXT, padx=12, pady=10,
                                                    font=("Consolas", 10))
         self.guide_box.pack(fill="both", expand=True)
         self.tabs.add(g, text="Build guide")
-        row = ttk.Frame(right)
-        row.pack(fill="x", pady=6)
-        self.export_btn = ttk.Button(row, text="Export (image + guide)", command=self.export)
-        self.export_btn.pack(side="right")
 
         # status bar
         bar = ttk.Frame(self.root)
-        bar.pack(fill="x", padx=14, pady=(0, 10))
+        bar.pack(fill="x", padx=14, pady=(6, 8))
         self.status = ttk.Label(bar, text="", foreground=MUTED)
         self.status.pack(side="left")
         self.progress = ttk.Progressbar(bar, mode="indeterminate", length=180)
         self.progress.pack(side="right")
+
+        self.root.bind_all("<Button-1>", self._on_click_anywhere, add="+")
+        self.root.bind_all("<Escape>", lambda e: self.discard_held() if self.held else None, add="+")
+        self.root.bind("<Control-Shift-S>", lambda e: self.take_screenshot())
+        self.root.bind("<Control-Shift-V>", lambda e: self.paste_clipboard_image())
 
     # -- state --------------------------------------------------------------
     def refresh_status(self, msg=None):
@@ -380,26 +516,12 @@ class App:
             else:
                 msg = f"Ready  ·  image: {self.image_model}  ·  text: {self.text_model}"
         self.status.config(text=msg)
-        has = self.current is not None
-        self.gen_btn.state(["disabled"] if self.busy else ["!disabled"])
-        self.refine_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
-        self.approve_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
-        self.export_btn.state(["disabled"] if self.busy or not has else ["!disabled"])
-        if self.pieces:
-            self.pieces_lbl.config(text=f"Game piece list loaded: {len(self.pieces)} pieces. "
-                                        "The guide will only name pieces from this list.")
-        else:
-            self.pieces_lbl.config(text="No game piece list loaded: the guide will describe pieces "
-                                        "generically instead of guessing in-game names.")
-        step = 0
-        if self.versions:
-            step = 2
-        if self.approved is not None:
-            step = 3
-        if self.guide:
-            step = 4
-        for i, lbl in enumerate(self.step_labels):
-            lbl.config(style="StepDone.TLabel" if i < step else "StepOn.TLabel" if i == step else "Step.TLabel")
+        has = self.visual is not None
+        for btn, need_visual in [(self.send_btn, False), (self.shot_btn, False), (self.change_btn, True),
+                                 (self.approve_btn, True), (self.export_btn, True)]:
+            btn.state(["disabled"] if self.busy or (need_visual and not has) else ["!disabled"])
+        self.pieces_lbl.config(text=f"Piece list: {len(self.pieces)} pieces (guide names only these)"
+                               if self.pieces else "No piece list: guide describes pieces generically")
 
     def _ready(self):
         if self.demo:
@@ -443,91 +565,70 @@ class App:
             pass
         self.root.after(100, self._poll)
 
-    def _img_call(self, prompt, ref=None, mime="image/png"):
+    def _img_call(self, prompt, images):
+        images = list(images)
         if self.demo:
-            return lambda: demo_image(prompt, ref)
+            return lambda: demo_image(prompt, images)
         key, model = self.api_key, self.image_model
-        return lambda: gemini.generate_image(key, model, prompt, ref, mime)
+        return lambda: gemini.generate_image(key, model, prompt, images)
 
-    # -- actions ------------------------------------------------------------
-    def generate(self):
+    # -- Gemini actions -----------------------------------------------------
+    def send(self):
         desc = self.desc.get("1.0", "end").strip()
         if not desc:
-            messagebox.showinfo(APP_NAME, "Describe your theme first.")
+            messagebox.showinfo(APP_NAME, "Say what you want in 'What do you want here?' first.")
             return
         if not self._ready():
             return
-        prompt = VISUAL_PROMPT.format(desc=desc)
-        self.run_task("Gemini is drawing your concept", self._img_call(prompt),
-                      lambda r: self._add_version(r, prompt, "New"))
+        if self.area:
+            prompt, images = AREA_PROMPT.format(desc=desc), [(self.area["image"], self.area["mime"])]
+        else:
+            prompt, images = CREATE_PROMPT.format(desc=desc), []
+        self.run_task("Gemini is drawing it", self._img_call(prompt, images), self._set_visual)
 
-    def refine(self):
-        fb = self.feedback.get("1.0", "end").strip()
-        if not fb:
-            messagebox.showinfo(APP_NAME, "Type what you want changed first.")
+    def apply_change(self):
+        change = self.change.get("1.0", "end").strip()
+        if not change:
+            messagebox.showinfo(APP_NAME, "Type the change first, e.g. 'remove the lights'.")
             return
-        if not self._ready():
+        if self.visual is None or not self._ready():
             return
-        v = self.versions[self.current]
-        prompt = REFINE_PROMPT.format(desc=self.desc.get("1.0", "end").strip(), feedback=fb)
-        self.run_task("Gemini is refining the concept", self._img_call(prompt, v["image"], v["mime"]),
-                      lambda r: self._add_version(r, prompt, "Refined: " + fb[:30]))
+        prompt = CHANGE_PROMPT.format(change=change)
 
-    def _add_version(self, result, prompt, label):
-        image, mime, notes = result
-        self.versions.append({"image": image, "mime": mime, "prompt": prompt, "notes": notes, "label": label})
-        self.version_list.insert("end", f"v{len(self.versions)}  {label}")
-        self._select(len(self.versions) - 1)
-        self.feedback.delete("1.0", "end")
+        def done(result):
+            self._set_visual(result)
+            self.change.delete("1.0", "end")
 
-    def _select(self, idx):
-        self.current = idx
-        self.version_list.selection_clear(0, "end")
-        self.version_list.selection_set(idx)
-        self.version_list.see(idx)
+        self.run_task("Gemini is making the change",
+                      self._img_call(prompt, [(self.visual["image"], self.visual["mime"])]), done)
+
+    def _set_visual(self, result):
+        image, mime, _notes = result
+        self.visual = {"image": image, "mime": mime}
+        self.approved = False
         self.tabs.select(0)
-        self._show_image()
-        self.refresh_status()
-
-    def _pick_version(self, _):
-        sel = self.version_list.curselection()
-        if sel:
-            self._select(sel[0])
-
-    def _show_image(self):
-        self.canvas.delete("all")
-        w, h = max(self.canvas.winfo_width(), 50), max(self.canvas.winfo_height(), 50)
-        if self.current is None:
-            self.canvas.create_text(w // 2, h // 2, fill=MUTED, font=("Segoe UI", 13),
-                                    text="Describe a theme and press 'Generate visual'.\n"
-                                         "Your Gemini concept will appear here.", justify="center")
-            return
-        img = Image.open(io.BytesIO(self.versions[self.current]["image"]))
-        img.thumbnail((w - 20, h - 20))
-        self._photo = ImageTk.PhotoImage(img)
-        self.canvas.create_image(w // 2, h // 2, image=self._photo)
-        if self.approved == self.current:
-            self.canvas.create_text(20, 20, anchor="nw", text="✔ APPROVED", fill=OK,
-                                    font=("Segoe UI", 14, "bold"))
+        self._draw_visual()
 
     def approve(self):
-        if self.current is None or not self._ready():
+        if self.visual is None or not self._ready():
             return
-        self.approved = self.current
-        v = self.versions[self.current]
+        self.approved = True
+        self._draw_visual()
         if self.pieces:
             pieces_block = PIECES_WITH_LIST.format(pieces="\n".join(self.pieces))
             rule = RULE_WITH_LIST
         else:
             pieces_block, rule = "", RULE_NO_LIST
-        prompt = GUIDE_PROMPT.format(desc=self.desc.get("1.0", "end").strip(),
-                                     pieces_block=pieces_block, piece_rule=rule)
-        self._show_image()
+        images = [(self.visual["image"], self.visual["mime"])]
+        if self.area:
+            images.append((self.area["image"], self.area["mime"]))
+        prompt = GUIDE_PROMPT.format(desc=self.desc.get("1.0", "end").strip(), pieces_block=pieces_block,
+                                     piece_rule=rule, area_note=AREA_GUIDE_NOTE if self.area else "")
         if self.demo:
-            fn = lambda: demo_text(prompt)  # noqa: E731
+            fn = lambda: demo_text(prompt, images)  # noqa: E731
         else:
-            key, model, img, mime = self.api_key, self.text_model, v["image"], v["mime"]
-            fn = lambda: gemini.generate_text(key, model, prompt, img, mime)  # noqa: E731
+            key, model = self.api_key, self.text_model
+            fn = lambda: gemini.generate_text(key, model, prompt, images)  # noqa: E731
         self.run_task("Gemini is writing your build guide", fn, self._show_guide)
 
     def _show_guide(self, text):
@@ -536,6 +637,127 @@ class App:
         self.guide_box.insert("1.0", text)
         self.tabs.select(1)
 
+    # -- drawing ------------------------------------------------------------
+    def _fit(self, canvas, data, key):
+        w, h = max(canvas.winfo_width(), 50), max(canvas.winfo_height(), 50)
+        img = Image.open(io.BytesIO(data))
+        img.thumbnail((w - 16, h - 16))
+        self._photos[key] = ImageTk.PhotoImage(img)
+        canvas.create_image(w // 2, h // 2, image=self._photos[key])
+        return w, h
+
+    def _draw_area(self):
+        c = self.area_canvas
+        c.delete("all")
+        if self.area is None:
+            w, h = max(c.winfo_width(), 50), max(c.winfo_height(), 50)
+            c.create_text(w // 2, h // 2, fill=MUTED, font=("Segoe UI", 11), justify="center",
+                          text="📷 Take a screenshot of your park,\nthen click here to put it in this box")
+            self.area_remove.place_forget()
+        else:
+            self._fit(c, self.area["image"], "area")
+            self.area_remove.place(relx=1.0, x=-6, y=6, anchor="ne")
+
+    def _draw_visual(self):
+        c = self.canvas
+        c.delete("all")
+        if self.visual is None:
+            w, h = max(c.winfo_width(), 50), max(c.winfo_height(), 50)
+            c.create_text(w // 2, h // 2, fill=MUTED, font=("Segoe UI", 13), justify="center",
+                          text="Gemini's visual will appear here.")
+            return
+        self._fit(c, self.visual["image"], "visual")
+        if self.approved:
+            c.create_rectangle(10, 10, 164, 46, fill=TURQUOISE, outline="")
+            c.create_text(87, 28, text="✔ APPROVED", fill=NAVY, font=("Segoe UI", 14, "bold"))
+
+    def remove_area(self):
+        self.area = None
+        self._draw_area()
+
+    # -- screenshots ----------------------------------------------------------
+    def take_screenshot(self):
+        if self.busy:
+            return
+        delay = {"3 s": 3, "5 s": 5, "10 s": 10}.get(self.delay.get(), 0)
+        self.root.withdraw()  # hide the app so it isn't in the picture
+        # give the window time to disappear (and you time to switch to the game)
+        self.root.after(350 + delay * 1000, self._grab_screen)
+
+    def _grab_screen(self):
+        try:
+            shot = ImageGrab.grab()
+        except Exception as e:
+            self.root.deiconify()
+            messagebox.showerror(APP_NAME, f"Could not take a screenshot: {e}")
+            return
+        ScreenshotOverlay(self, shot)
+
+    def _overlay_done(self, image):
+        """Called by the overlay with the cropped PIL image, or None if cancelled."""
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        if image is not None:
+            self.hold(image)
+
+    def paste_clipboard_image(self):
+        """Ctrl+Shift+V: hold an image already on the system clipboard (e.g. from Win+Shift+S)."""
+        try:
+            img = ImageGrab.grabclipboard()
+        except Exception:
+            img = None
+        if not isinstance(img, Image.Image):
+            self.refresh_status("No image on the clipboard.")
+            return
+        self.hold(img)
+
+    def hold(self, pil_image):
+        buf = io.BytesIO()
+        pil_image.convert("RGB").save(buf, "PNG")
+        self.held = {"image": buf.getvalue(), "mime": "image/png"}
+        thumb = pil_image.copy()
+        thumb.thumbnail((72, 44))
+        self._photos["held"] = ImageTk.PhotoImage(thumb)
+        self.hold_thumb.config(image=self._photos["held"])
+        self.hold_bar.pack(fill="x", padx=14, pady=(0, 8), before=self.body)
+        for p in (self.left, self.right):
+            p.config(highlightbackground=SUN_YELLOW, highlightcolor=SUN_YELLOW, cursor="hand2")
+        self.refresh_status(f"Screenshot held ({pil_image.width}×{pil_image.height}). Click a box to place it.")
+
+    def discard_held(self):
+        self.held = None
+        self.hold_bar.pack_forget()
+        for p in (self.left, self.right):
+            p.config(highlightbackground=PANEL, highlightcolor=PANEL, cursor="")
+        self.refresh_status()
+
+    def _on_click_anywhere(self, event):
+        if not self.held or isinstance(event.widget, (ttk.Button, tk.Button)):
+            return None
+        w, target = event.widget, None
+        while w is not None:
+            if w is self.left:
+                target = "area"
+                break
+            if w is self.right:
+                target = "visual"
+                break
+            w = getattr(w, "master", None)
+        if target is None:
+            return None  # not a box: keep holding the screenshot
+        shot = self.held
+        self.discard_held()
+        if target == "area":
+            self.area = shot
+            self._draw_area()
+            self.refresh_status("Screenshot put in 'Area to Update or Create'.")
+        else:
+            self._set_visual((shot["image"], shot["mime"], ""))
+            self.refresh_status("Screenshot put in the Gemini box: use Direct change to edit it.")
+        return "break"
+
+    # -- files --------------------------------------------------------------
     def load_pieces(self):
         path = filedialog.askopenfilename(title="Load game piece list",
                                           filetypes=[("Text or CSV", "*.txt *.csv"), ("All files", "*.*")])
@@ -546,39 +768,47 @@ class App:
         self.pieces = sorted({n for n in names if n and not n.startswith("#")})
         self.refresh_status()
 
-    def _ext(self, mime):
+    @staticmethod
+    def _ext(mime):
         return {"image/jpeg": "jpg", "image/webp": "webp"}.get(mime, "png")
 
     def export(self):
-        if self.current is None:
+        if self.visual is None:
             return
         folder = filedialog.askdirectory(title="Export to folder")
         if not folder:
             return
-        idx = self.approved if self.approved is not None else self.current
-        v = self.versions[idx]
-        img_name = f"concept.{self._ext(v['mime'])}"
+        img_name = f"visual.{self._ext(self.visual['mime'])}"
         with open(os.path.join(folder, img_name), "wb") as f:
-            f.write(v["image"])
-        guide = self.guide_box.get("1.0", "end").strip() or "_No build guide yet - approve a visual first._"
+            f.write(self.visual["image"])
+        before = ""
+        if self.area:
+            area_name = f"area_before.{self._ext(self.area['mime'])}"
+            with open(os.path.join(folder, area_name), "wb") as f:
+                f.write(self.area["image"])
+            before = f"**Before:**\n\n![before]({area_name})\n\n"
+        guide = self.guide_box.get("1.0", "end").strip() or "_No build guide yet - approve the visual first._"
         with open(os.path.join(folder, "build_guide.md"), "w", encoding="utf-8") as f:
-            f.write(f"# {APP_NAME} build\n\n![concept]({img_name})\n\n"
-                    f"**Theme:** {self.desc.get('1.0', 'end').strip()}\n\n{guide}\n")
+            f.write(f"# {APP_NAME}\n\n**Request:** {self.desc.get('1.0', 'end').strip()}\n\n"
+                    f"{before}**Visual:**\n\n![visual]({img_name})\n\n{guide}\n")
         self.refresh_status(f"Exported to {folder}")
+
+    @staticmethod
+    def _pack_img(d):
+        return {**d, "image": base64.b64encode(d["image"]).decode()} if d else None
+
+    @staticmethod
+    def _unpack_img(d):
+        return {**d, "image": base64.b64decode(d["image"])} if d else None
 
     def save_project(self):
         path = filedialog.asksaveasfilename(title="Save project", defaultextension=".pc2theme",
                                             filetypes=[("PC2 theme project", "*.pc2theme")])
         if not path:
             return
-        import base64
-        data = {
-            "description": self.desc.get("1.0", "end").strip(),
-            "guide": self.guide_box.get("1.0", "end").strip(),
-            "approved": self.approved,
-            "pieces": self.pieces,
-            "versions": [{**v, "image": base64.b64encode(v["image"]).decode()} for v in self.versions],
-        }
+        data = {"request": self.desc.get("1.0", "end").strip(), "guide": self.guide_box.get("1.0", "end").strip(),
+                "approved": self.approved, "pieces": self.pieces,
+                "area": self._pack_img(self.area), "visual": self._pack_img(self.visual)}
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f)
         self.refresh_status(f"Saved {os.path.basename(path)}")
@@ -588,27 +818,24 @@ class App:
                                           filetypes=[("PC2 theme project", "*.pc2theme"), ("All files", "*.*")])
         if not path:
             return
-        import base64
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            versions = [{**v, "image": base64.b64decode(v["image"])} for v in data.get("versions", [])]
-        except (OSError, ValueError, KeyError) as e:
+            area, visual = self._unpack_img(data.get("area")), self._unpack_img(data.get("visual"))
+        except (OSError, ValueError, KeyError, TypeError) as e:
             messagebox.showerror(APP_NAME, f"Could not open project: {e}")
             return
-        self.versions = versions
+        self.area, self.visual = area, visual
+        self.approved = bool(data.get("approved")) and visual is not None
         self.pieces = data.get("pieces", [])
-        self.approved = data.get("approved")
         self.desc.delete("1.0", "end")
-        self.desc.insert("1.0", data.get("description", ""))
-        self.version_list.delete(0, "end")
-        for i, v in enumerate(versions):
-            self.version_list.insert("end", f"v{i + 1}  {v.get('label', '')}")
-        self._show_guide(data.get("guide", "")) if data.get("guide") else None
+        self.desc.insert("1.0", data.get("request", ""))
         self.guide = data.get("guide", "")
-        self.current = None
-        if versions:
-            self._select(self.approved if self.approved is not None else len(versions) - 1)
+        self.guide_box.delete("1.0", "end")
+        self.guide_box.insert("1.0", self.guide)
+        self._draw_area()
+        self._draw_visual()
+        self.tabs.select(0)
         self.refresh_status(f"Opened {os.path.basename(path)}")
 
     def open_settings(self):
